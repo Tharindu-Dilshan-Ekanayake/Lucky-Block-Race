@@ -1,6 +1,5 @@
 import {
   AD_REWARDS,
-  CAPES,
   CASES,
   DAILY_REWARDS,
   DAY_MS,
@@ -37,9 +36,7 @@ export function createProfile(id, name) {
     wins: 0,
     kills: 0,
     games: 0,
-    capes: ['none'],
     swords: ['classic'],
-    cape: 'none',
     sword: 'classic',
     passes: {},
     daily: { lastDay: -1, streak: 0 },
@@ -65,9 +62,10 @@ export function normalizeProfile(raw, id, name) {
   if (!raw || typeof raw !== 'object' || raw.version !== PROFILE_VERSION) return base
   const p = { ...base, ...raw, id, name: name || raw.name || base.name }
   for (const k of ['cash', 'wins', 'kills', 'games']) p[k] = isNum(p[k]) ? Math.max(0, Math.floor(p[k])) : 0
-  p.capes = [...new Set(['none', ...(Array.isArray(raw.capes) ? raw.capes.filter((c) => CAPES[c]) : [])])]
+  // Capes were removed from the game: old profiles drop them.
+  delete p.capes
+  delete p.cape
   p.swords = [...new Set(['classic', ...(Array.isArray(raw.swords) ? raw.swords.filter((s) => SWORD_SKINS[s]) : [])])]
-  if (!p.capes.includes(p.cape)) p.cape = 'none'
   if (!p.swords.includes(p.sword)) p.sword = 'classic'
   p.passes = raw.passes && typeof raw.passes === 'object' ? { ...raw.passes } : {}
   p.daily = { lastDay: isNum(raw.daily?.lastDay) ? raw.daily.lastDay : -1, streak: isNum(raw.daily?.streak) ? raw.daily.streak : 0 }
@@ -101,8 +99,8 @@ export function levelProgress(profile) {
 }
 
 /**
- * Adds XP and handles the level-ups it causes: cash each level, a free case (capes and
- * swords in turn) every fifth. Returns `[{ level, cash, case? }]`, one per level gained.
+ * Adds XP and handles the level-ups it causes: cash each level, a free Sword Case every
+ * fifth. Returns `[{ level, cash, case? }]`, one per level gained.
  */
 export function addXp(profile, xp, rng = Math.random) {
   const ups = []
@@ -113,8 +111,7 @@ export function addXp(profile, xp, rng = Math.random) {
     const up = { level: profile.level, cash: levelCash(profile.level) }
     profile.cash += up.cash
     if (profile.level % LEVEL_CASE_EVERY === 0) {
-      const caseId = (profile.level / LEVEL_CASE_EVERY) % 2 ? 'cape' : 'sword'
-      up.case = openCase(profile, caseId, rng, true)
+      up.case = openCase(profile, 'sword', rng, true)
     }
     ups.push(up)
   }
@@ -210,7 +207,7 @@ export function openCase(profile, caseId, rng = Math.random, free = false) {
   if (!free && profile.cash < c.price) return { ok: false, error: 'Not enough cash' }
   if (!free) profile.cash -= c.price
   const id = rollCase(caseId, rng)
-  const list = c.kind === 'cape' ? profile.capes : profile.swords
+  const list = profile.swords
   const duplicate = list.includes(id)
   let refund = 0
   if (duplicate) {
@@ -224,10 +221,6 @@ export function openCase(profile, caseId, rng = Math.random, free = false) {
 }
 
 export function equip(profile, kind, id) {
-  if (kind === 'cape' && profile.capes.includes(id)) {
-    profile.cape = id
-    return true
-  }
   if (kind === 'sword' && profile.swords.includes(id)) {
     profile.sword = id
     return true
@@ -263,7 +256,6 @@ export function applyGemGrant(profile, sku, now = Date.now(), rng = Math.random)
   const g = product.grant
   if (g.cash) profile.cash += g.cash
   if (g.pass) profile.passes[g.pass] = true
-  if (g.cape && !profile.capes.includes(g.cape)) profile.capes.push(g.cape)
   if (g.sword && !profile.swords.includes(g.sword)) profile.swords.push(g.sword)
   if (g.xpBoostMs) profile.boosts = { ...profile.boosts, xpUntil: Math.max(now, profile.boosts?.xpUntil || 0) + g.xpBoostMs }
   if (g.questRefresh) refreshQuests(profile, now, true)

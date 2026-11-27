@@ -1,4 +1,4 @@
-import { B, BLOCKS } from '@shared/voxel'
+import { BLOCKS } from '@shared/voxel'
 
 import { tileUV } from '../art/atlasLayout'
 
@@ -129,6 +129,8 @@ export function meshChunk(world, x0, z0, size) {
   out.solid.verts = out.solid.tris = 0
   out.cutout.verts = out.cutout.tris = 0
   const { sx, sy, sz, data } = world
+  // Undersides at or below the walking height face only the sea: never drawn.
+  const ground = world.groundY ?? -1
   const layer = sx * sz
   const get = (x, y, z) => (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz ? 0 : data[x + z * sx + y * layer])
   const x1 = Math.min(sx, x0 + size)
@@ -145,7 +147,8 @@ export function meshChunk(world, x0, z0, size) {
       let high = -1
       for (let y = sy - 1; y >= 0; y -= 1) {
         const id = data[x + z * sx + y * layer]
-        if (id === B.AIR) continue
+        // Air and invisible blocks (barriers) neither draw nor shade.
+        if (KIND[id] === 0) continue
         if (high < 0) high = y
         if (KIND[id] !== 3) {
           top = y
@@ -157,7 +160,7 @@ export function meshChunk(world, x0, z0, size) {
       if (high >= 0) {
         // The lowest block in the column (an underside can hang below a gap).
         let low = 0
-        while (low < high && data[x + z * sx + low * layer] === B.AIR) low += 1
+        while (low < high && KIND[data[x + z * sx + low * layer]] === 0) low += 1
         if (low < yLo) yLo = low
       }
     }
@@ -166,8 +169,8 @@ export function meshChunk(world, x0, z0, size) {
     for (let z = z0; z < z1; z += 1) {
       for (let x = x0; x < x1; x += 1) {
         const id = data[x + z * sx + y * layer]
-        if (id === B.AIR) continue
         const kind = KIND[id]
+        if (kind === 0) continue
         const uvs = UVS[id]
         const top = colTop[(z - z0) * size + (x - x0)]
         const depth = top - y
@@ -186,6 +189,7 @@ export function meshChunk(world, x0, z0, size) {
         const key = kind === 2 ? 'cutout' : 'solid'
         const glow = BLOCKS[id].glow || BLOCKS[id].lucky
         for (let f = 0; f < 6; f += 1) {
+          if (f === 3 && y <= ground) continue
           const face = FACES[f]
           const n = face.n
           const nb = get(x + n[0], y + n[1], z + n[2])

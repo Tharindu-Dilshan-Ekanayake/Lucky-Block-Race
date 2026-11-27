@@ -18,7 +18,11 @@ export const TILE_ORDER = [
   'wool_yellow', 'candy_pink', 'candy_stripe', 'frosting_top', 'frosting_side', 'glass', 'cage', 'lucky', 'lucky_rare', 'gold',
   'darkstone', 'tnt_side', 'tnt_top', 'lamp', 'cactus_side', 'cactus_top', 'path_top', 'flower_red', 'flower_yellow', 'tall_grass',
   'water', 'quartz', 'quartz_top',
+  'lane_red', 'lane_orange', 'lane_yellow', 'lane_green', 'lane_cyan', 'lane_blue', 'lane_purple', 'lane_pink',
+  'rail_red', 'rail_orange', 'rail_yellow', 'rail_green', 'rail_cyan', 'rail_blue', 'rail_purple', 'rail_pink',
+  'checker', 'portal',
 ]
+if (TILE_ORDER.length > GRID * GRID) throw new Error('atlas: more tiles than cells')
 const tileIndex = new Map(TILE_ORDER.map((name, i) => [name, i]))
 
 /** UV rectangle of a tile: [u0, v0, u1, v1] (v up, as three.js expects). */

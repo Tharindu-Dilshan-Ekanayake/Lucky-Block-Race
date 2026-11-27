@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { CAPES, levelXp, QUICK_CHAT, SWORD_SKINS, TEAMS } from '@shared/balance'
+import { levelXp, QUICK_CHAT, SWORD_SKINS, TEAMS } from '@shared/balance'
 
 import { exitPointerLock } from '../../game/input'
 import { actions } from '../../net/actions'
@@ -54,7 +54,7 @@ export function NameTag() {
               2x XP
             </span>
           )}
-          <div style={{ width: u(110), height: u(8), borderRadius: u(4), background: 'rgba(0,0,0,0.45)', overflow: 'hidden' }}>
+          <div style={{ width: u(110), height: u(8), background: 'rgba(0,0,0,0.45)', overflow: 'hidden' }}>
             <div key={level} className="xp-fill" style={{ width: `${Math.min(100, (xp / need) * 100)}%`, height: '100%', background: 'linear-gradient(90deg, #7cf0ff, #5f8bff)' }} />
           </div>
         </div>
@@ -164,7 +164,7 @@ export function LevelUpBanner() {
       </span>
       {won && (
         <span className="txt-o" style={{ fontSize: u(17), color: '#e6c7ff' }}>
-          Free {won.kind}: {(won.kind === 'cape' ? CAPES : SWORD_SKINS)[won.id]?.name || won.id}
+          Free sword skin: {SWORD_SKINS[won.id]?.name || won.id}
           {won.duplicate ? ` (duplicate, +$${won.refund})` : ''}
         </span>
       )}
@@ -175,7 +175,7 @@ export function LevelUpBanner() {
 export function KillFeed() {
   const feed = useGame((s) => s.feed)
   if (!feed.length) return null
-  const how = { melee: '⚔', arrow: '➶', snowball: '❄', tnt: '✹', lava: '🔥', void: '↓', burn: '🔥', lightning: 'ϟ', left: '⇥', pearl: '✦' }
+  const how = { melee: '⚔', arrow: '➶', snowball: '❄', tnt: '✹', lava: '🔥', void: '↓', burn: '🔥', lightning: 'ϟ', left: '⇥', pearl: '✦', zone: '◎', brute: '☗', spider: '✱' }
   return (
     <div className="tr-feed flex flex-col items-end" style={{ gap: u(4) }}>
       {feed.map((f) => (

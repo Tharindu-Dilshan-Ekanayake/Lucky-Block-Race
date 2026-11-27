@@ -1,21 +1,72 @@
 import { MODES } from './balance.js'
 import { mulberry32 } from './rng.js'
-import { B, VoxelWorld } from './voxel.js'
+import { B, LANE_FLOORS, LANE_RAILS, VoxelWorld } from './voxel.js'
 
 /**
  * The worlds, built from a seed so the server and every client build the very same
  * blocks: only the map id and seed (plus later edits) ever cross the network.
  *
- * A round's world: eight spawn islands in a ring, four little islets and a big middle
- * island with a landmark and the Mega Lucky Blocks, all floating over a lava sea.
+ * A round's world - and the lobby's, built the same way - floats over the sea (x across,
+ * z forward):
+ *
+ *   z ->  lobby | start pads | 8 rainbow lanes, 6 sections, lucky blocks | finish
+ *         portals | shop plaza | colosseum (the arena)
+ *
+ * Each lane has a glass rail on both sides with an invisible wall above it, so nobody
+ * leaves their lane; every lane gets the very same blocks, so the race is fair.
  */
 
-export const MATCH_SIZE = { x: 112, y: 64, z: 112 }
-export const CENTER = { x: 56, z: 56 }
-/** Top surface of the spawn islands. */
-export const ISLAND_TOP = 30
-export const SPAWN_RING = 34
-export const ISLET_RING = 20
+/** Lanes on the course, one per fighter. */
+export const LANES = 8
+/** Floor width of a lane; with a rail each side a lane is `LANE_PITCH` wide. */
+export const LANE_W = 5
+export const LANE_PITCH = LANE_W + 2
+/** West edge (x) of the first lane's left rail. */
+export const COURSE_X0 = 12
+export const COURSE_W = LANES * LANE_PITCH
+/** Top surface of the course: lanes, plaza and the arena floor. */
+export const TRACK_Y = 30
+/** The old name, still used for "standing on the ground of the round". */
+export const ISLAND_TOP = TRACK_Y
+/** The lobby (the hub) sits right in front of the lanes, from HUB_Z0 to HUB_Z1. */
+export const HUB_Z0 = 2
+export const HUB_Z1 = 31
+/** The start pads run from START_Z to the start line at LANE_START; a round's cages float CAGE_LIFT over them. */
+export const START_Z = HUB_Z1 + 2
+export const SPAWN_Z = START_Z + 3
+export const LANE_START = START_Z + 6
+export const CAGE_LIFT = 6
+/** Each section starts at a checkpoint strip (the first at the start line). */
+export const SECTIONS = 6
+export const SECTION_LEN = 20
+/** The finish: a checkered strip, then a portal at the end of every lane. */
+export const LANE_END = LANE_START + SECTIONS * SECTION_LEN
+export const PLAZA_Z0 = LANE_END + 1
+export const PLAZA_Z1 = PLAZA_Z0 + 21
+/** The colosseum: floor radius, and the outer wall's radius. */
+export const ARENA_R = 26
+export const ARENA_OUTER = 34
+export const ARENA = { x: COURSE_X0 + COURSE_W / 2, z: PLAZA_Z1 + ARENA_OUTER }
+/** The arena's middle: where everyone heads after the race. */
+export const CENTER = ARENA
+export const MATCH_SIZE = { x: COURSE_W + COURSE_X0 * 2, y: 64, z: ARENA.z + ARENA_OUTER + 3 }
+
+/** Lane `i`'s left rail (x); its floor is the next `LANE_W` columns. */
+export const laneX0 = (i) => COURSE_X0 + i * LANE_PITCH
+/** The middle of lane `i`'s floor (x). */
+export const laneMidX = (i) => laneX0(i) + 1 + LANE_W / 2
+/** The lane a position is in (rails included), or -1 off the lanes (start pads count). */
+export function laneAt(x, z) {
+  if (z < START_Z || z > LANE_END) return -1
+  const i = Math.floor((x - COURSE_X0) / LANE_PITCH)
+  return i >= 0 && i < LANES ? i : -1
+}
+/** False only when both points are on the lanes, in different ones (out of reach). */
+export function sameLane(ax, az, bx, bz) {
+  const a = laneAt(ax, az)
+  const b = laneAt(bx, bz)
+  return a < 0 || b < 0 || a === b
+}
 
 export const MAPS = {
   meadow: {
@@ -167,42 +218,25 @@ export const MAPS = {
 }
 export const MAP_IDS = Object.keys(MAPS)
 
-/** Smooth closed noise around a circle: radius wobble for an island's outline. */
-function ringNoise(rng) {
-  const parts = [1, 2, 3, 5].map((f) => ({ f, phase: rng() * Math.PI * 2, amp: rng() * (1 / f) }))
-  const norm = parts.reduce((s, p) => s + p.amp, 0) || 1
-  return (angle) => parts.reduce((s, p) => s + Math.sin(angle * p.f + p.phase) * p.amp, 0) / norm
-}
-
 /**
- * Carves one floating island: an outline of radius ~`radius` around (cx, cz), its top
- * at `top`, tapering down like an upside-down hill. Returns the top cells it made.
+ * Each map is an arena theme for the round (the sky comes from the map too): the floor
+ * and the ring set into it, the ring wall, the seats, the outer wall with its band and
+ * crenellation trim, and the cover pillars (`cover` with a `cap`, and slim `column`s).
  */
-function island(world, rng, map, cx, cz, radius, top, depth = 9) {
-  const wobble = ringNoise(rng)
-  const cells = []
-  const R = Math.ceil(radius * 1.35)
-  for (let x = cx - R; x <= cx + R; x += 1) {
-    for (let z = cz - R; z <= cz + R; z += 1) {
-      const dx = x + 0.5 - cx - 0.5
-      const dz = z + 0.5 - cz - 0.5
-      const d = Math.hypot(dx, dz)
-      const r = radius * (0.88 + 0.22 * wobble(Math.atan2(dz, dx)))
-      if (d > r) continue
-      const t = 1 - (d / r) ** 2
-      const down = Math.round(2 + t * depth + rng() * 1.6)
-      for (let y = top; y > top - down; y -= 1) {
-        const fromTop = top - y
-        let id = map.deep
-        if (fromTop === 0) id = map.top
-        else if (fromTop < 3) id = map.fill
-        else if (rng() < 0.07) id = map.speck
-        world.set(x, y, z, id)
-      }
-      cells.push({ x, z, edge: d > r - 1.5 })
-    }
-  }
-  return cells
+const THEME = (floor, inlay, wall, seats, outer, band, trim, cover, cap, column) => ({ floor, inlay, wall, seats, outer, band, trim, cover, cap, column })
+export const ARENA_THEMES = {
+  meadow: THEME(B.GRASS, B.PATH, B.STONE_BRICKS, B.PLANKS, B.STONE_BRICKS, B.LOG, B.GOLD, B.LEAVES, B.LOG, B.LOG),
+  frost: THEME(B.SNOW, B.ICE, B.STONE_BRICKS, B.SNOW, B.ICE, B.STONE_BRICKS, B.WOOL_BLUE, B.ICE, B.SNOW, B.STONE_BRICKS),
+  candy: THEME(B.FROSTING, B.CANDY_STRIPE, B.CANDY_PINK, B.CANDY_PINK, B.BRICK, B.CANDY_STRIPE, B.WOOL_WHITE, B.CANDY_PINK, B.FROSTING, B.CANDY_STRIPE),
+  desert: THEME(B.SAND, B.STONE_BRICKS, B.STONE_BRICKS, B.SANDSTONE, B.SANDSTONE, B.STONE_BRICKS, B.GOLD, B.QUARTZ, B.STONE_BRICKS, B.STONE_BRICKS),
+  castle: THEME(B.GRASS, B.STONE_BRICKS, B.DARKSTONE, B.STONE_BRICKS, B.STONE_BRICKS, B.DARKSTONE, B.WOOL_BLUE, B.STONE_BRICKS, B.DARKSTONE, B.DARKSTONE),
+  ember: THEME(B.DARKSTONE, B.GOLD, B.STONE, B.DARKSTONE, B.STONE, B.DARKSTONE, B.LAMP, B.STONE, B.GOLD, B.DARKSTONE),
+  autumn: THEME(B.GRASS, B.PATH, B.BRICK, B.PLANKS, B.LOG, B.BRICK, B.WOOL_RED, B.WOOL_YELLOW, B.LOG, B.LOG),
+  marble: THEME(B.QUARTZ, B.GOLD, B.QUARTZ, B.QUARTZ, B.QUARTZ, B.STONE_BRICKS, B.GOLD, B.QUARTZ, B.GOLD, B.QUARTZ),
+  jungle: THEME(B.GRASS, B.DARKSTONE, B.STONE_BRICKS, B.STONE_BRICKS, B.STONE_BRICKS, B.LEAVES, B.LEAVES, B.LEAVES, B.STONE_BRICKS, B.LOG),
+  mushroom: THEME(B.GRASS, B.WOOL_WHITE, B.QUARTZ, B.WOOL_RED, B.QUARTZ, B.WOOL_RED, B.WOOL_WHITE, B.WOOL_RED, B.WOOL_WHITE, B.QUARTZ),
+  tropical: THEME(B.SAND, B.PLANKS, B.SANDSTONE, B.PLANKS, B.SANDSTONE, B.WOOL_RED, B.WOOL_WHITE, B.LEAVES, B.LOG, B.LOG),
+  bricktown: THEME(B.PATH, B.STONE_BRICKS, B.BRICK, B.STONE_BRICKS, B.BRICK, B.STONE_BRICKS, B.LAMP, B.BRICK, B.STONE_BRICKS, B.BRICK),
 }
 
 function tree(world, map, x, y, z, rng) {
@@ -267,460 +301,421 @@ function tree(world, map, x, y, z, rng) {
   }
 }
 
-/** The middle island's landmark, per map. Returns a spot on top for a Mega block. */
-function landmark(world, mapId, cx, top, cz) {
-  const y0 = top + 1
-  const fill = (x0, y0_, z0, x1, y1, z1, id) => {
-    for (let y = y0_; y <= y1; y += 1) for (let x = x0; x <= x1; x += 1) for (let z = z0; z <= z1; z += 1) world.set(x, y, z, id)
-  }
-  if (mapId === 'desert' || mapId === 'candy') {
-    // A stepped pyramid.
-    const main = mapId === 'desert' ? B.SANDSTONE : B.CANDY_PINK
-    const trim = mapId === 'desert' ? B.GOLD : B.FROSTING
-    let r = 4
-    let y = y0
-    while (r >= 1) {
-      fill(cx - r, y, cz - r, cx + r, y, cz + r, r % 2 === 0 ? trim : main)
-      r -= 1
-      y += 1
-    }
-    if (mapId === 'candy') {
-      for (const [dx, dz] of [[-6, -6], [6, -6], [-6, 6], [6, 6]]) fill(cx + dx, y0, cz + dz, cx + dx, y0 + 5, cz + dz, B.CANDY_STRIPE)
-    }
-    return { x: cx, y, z: cz }
-  }
-  if (mapId === 'castle') {
-    // A keep with four corner towers, battlements, and a gate on each side.
-    const wall = (x, y, z) => world.set(x, y, z, (x + y + z) % 5 === 0 ? B.DARKSTONE : B.STONE_BRICKS)
-    for (let y = y0; y < y0 + 5; y += 1) {
-      for (let x = cx - 4; x <= cx + 4; x += 1) {
-        for (let z = cz - 4; z <= cz + 4; z += 1) {
-          const edge = Math.abs(x - cx) === 4 || Math.abs(z - cz) === 4
-          const gate = (x === cx || z === cz) && y < y0 + 2
-          if (edge && !gate) wall(x, y, z)
-        }
-      }
-    }
-    fill(cx - 4, y0 + 5, cz - 4, cx + 4, y0 + 5, cz + 4, B.PLANKS)
-    for (let x = cx - 4; x <= cx + 4; x += 1) {
-      for (let z = cz - 4; z <= cz + 4; z += 1) {
-        if ((Math.abs(x - cx) === 4 || Math.abs(z - cz) === 4) && (x + z) % 2 === 0) wall(x, y0 + 6, z)
-      }
-    }
-    for (const [dx, dz] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) {
-      fill(cx + dx - 1, y0, cz + dz - 1, cx + dx + 1, y0 + 7, cz + dz + 1, B.STONE_BRICKS)
-      world.set(cx + dx, y0 + 8, cz + dz, B.WOOL_BLUE)
-      world.set(cx + dx, y0 + 9, cz + dz, B.WOOL_BLUE)
-      world.set(cx + dx, y0 + 7, cz + dz, B.LAMP)
-    }
-    // Stairs up to the roof inside.
-    for (let i = 0; i < 5; i += 1) world.set(cx - 3 + i, y0 + i, cz + 3, B.PLANKS)
-    world.set(cx, y0, cz, B.LAMP)
-    return { x: cx, y: y0 + 6, z: cz }
-  }
-  if (mapId === 'ember') {
-    // A small volcano: a stepped dark cone with glowing gold seams and a lit crater.
-    let y = y0
-    for (let r = 6; r >= 2; r -= 1) {
-      for (let layer = 0; layer < 2; layer += 1) {
-        for (let x = cx - r; x <= cx + r; x += 1) {
-          for (let z = cz - r; z <= cz + r; z += 1) {
-            const d = Math.hypot(x - cx, z - cz)
-            if (d > r + 0.4) continue
-            // Glowing seams run down the outside; the crater at the top is hollow and lit.
-            const seam = d > r - 0.8 && ((Math.round(Math.atan2(z - cz, x - cx) * 3) + 12) % 4 === 0)
-            const crater = r === 2 && d < 1.5
-            world.set(x, y, z, crater ? (layer === 0 ? B.LAMP : B.AIR) : seam ? B.GOLD : r % 2 ? B.DARKSTONE : B.STONE)
-          }
-        }
-        y += 1
-      }
-    }
-    for (const [dx, dz] of [[-6, 0], [6, 0], [0, -6], [0, 6]]) world.set(cx + dx, y0, cz + dz, B.LAMP)
-    // The Mega block sits on the crater's rim.
-    return { x: cx + 2, y, z: cz }
-  }
-  if (mapId === 'autumn') {
-    // One giant autumn tree: a 2x2 trunk, a wide crown in red and gold, a ring of
-    // fallen leaves around it.
-    for (let y = y0; y < y0 + 8; y += 1) fill(cx, y, cz, cx + 1, y, cz + 1, B.LOG)
-    const top = y0 + 8
-    for (let dy = -2; dy <= 2; dy += 1) {
-      const r = dy === 2 ? 2 : dy === -2 ? 3 : 4
-      for (let x = cx - r; x <= cx + 1 + r; x += 1) {
-        for (let z = cz - r; z <= cz + 1 + r; z += 1) {
-          const ex = Math.max(cx - x, x - cx - 1, 0)
-          const ez = Math.max(cz - z, z - cz - 1, 0)
-          if (ex * ex + ez * ez > r * r + 1) continue
-          if (world.get(x, top + dy, z) === B.AIR) world.set(x, top + dy, z, (x + z + dy) % 3 === 0 ? B.WOOL_RED : B.WOOL_YELLOW)
-        }
-      }
-    }
-    for (let a = 0; a < 16; a += 1) {
-      const x = Math.round(cx + 0.5 + Math.cos(a / 2.55) * 5)
-      const z = Math.round(cz + 0.5 + Math.sin(a / 2.55) * 5)
-      if (world.get(x, y0, z) === B.AIR && world.isSolid(x, y0 - 1, z)) world.set(x, y0 - 1, z, a % 2 ? B.WOOL_RED : B.WOOL_YELLOW)
-    }
-    return { x: cx, y: top + 3, z: cz }
-  }
-  if (mapId === 'marble') {
-    // A temple: a stepped platform, a ring of columns, a gold roof.
-    fill(cx - 5, y0, cz - 5, cx + 5, y0, cz + 5, B.QUARTZ)
-    fill(cx - 4, y0 + 1, cz - 4, cx + 4, y0 + 1, cz + 4, B.QUARTZ)
-    for (const [dx, dz] of [[-4, -4], [-4, 0], [-4, 4], [0, -4], [0, 4], [4, -4], [4, 0], [4, 4]]) {
-      fill(cx + dx, y0 + 2, cz + dz, cx + dx, y0 + 5, cz + dz, B.QUARTZ)
-    }
-    fill(cx - 5, y0 + 6, cz - 5, cx + 5, y0 + 6, cz + 5, B.QUARTZ)
-    fill(cx - 3, y0 + 7, cz - 3, cx + 3, y0 + 7, cz + 3, B.GOLD)
-    fill(cx - 1, y0 + 8, cz - 1, cx + 1, y0 + 8, cz + 1, B.GOLD)
-    world.set(cx, y0 + 2, cz, B.LAMP)
-    return { x: cx, y: y0 + 9, z: cz }
-  }
-  if (mapId === 'jungle') {
-    // An overgrown stepped temple with lamps at the corners and a shrine on top.
-    let r = 5
-    let y = y0
-    while (r >= 2) {
-      for (let x = cx - r; x <= cx + r; x += 1) {
-        for (let z = cz - r; z <= cz + r; z += 1) {
-          const edge = Math.abs(x - cx) === r || Math.abs(z - cz) === r
-          world.set(x, y, z, edge && (x * 5 + z * 3 + y) % 4 === 0 ? B.LEAVES : edge && (x + z) % 5 === 0 ? B.DARKSTONE : B.STONE_BRICKS)
-        }
-      }
-      for (const [dx, dz] of [[-r, -r], [r, -r], [-r, r], [r, r]]) world.set(cx + dx, y + 1, cz + dz, B.LAMP)
-      r -= 1
-      y += 1
-    }
-    fill(cx - 1, y, cz - 1, cx + 1, y + 1, cz + 1, B.STONE_BRICKS)
-    // The Mega block sits in the shrine, open to the sky.
-    return { x: cx, y: y + 1, z: cz }
-  }
-  if (mapId === 'mushroom') {
-    // One giant mushroom: a 2x2 pale stem, a wide domed red cap with white spots.
-    for (let y = y0; y < y0 + 7; y += 1) fill(cx, y, cz, cx + 1, y, cz + 1, B.QUARTZ)
-    const capY = y0 + 7
-    for (let dy = 0; dy <= 2; dy += 1) {
-      const r = 5 - dy * 2
-      for (let x = cx - r; x <= cx + 1 + r; x += 1) {
-        for (let z = cz - r; z <= cz + 1 + r; z += 1) {
-          const ex = Math.max(cx - x, x - cx - 1, 0)
-          const ez = Math.max(cz - z, z - cz - 1, 0)
-          if (ex * ex + ez * ez > r * r + 1) continue
-          world.set(x, capY + dy, z, (x * 3 + z * 5 + dy) % 7 === 0 ? B.WOOL_WHITE : B.WOOL_RED)
-        }
-      }
-    }
-    for (const [dx, dz] of [[-5, 0], [6, 1], [0, -5], [1, 6]]) world.set(cx + dx, y0, cz + dz, B.LAMP)
-    return { x: cx, y: capY + 3, z: cz }
-  }
-  if (mapId === 'tropical') {
-    // A lighthouse: a striped round tower with a glass lantern room and a lamp.
-    for (let y = y0; y < y0 + 10; y += 1) {
-      const stripe = Math.floor((y - y0) / 2) % 2 ? B.WOOL_WHITE : B.WOOL_RED
-      for (let x = cx - 2; x <= cx + 2; x += 1) {
-        for (let z = cz - 2; z <= cz + 2; z += 1) {
-          if (Math.abs(x - cx) === 2 && Math.abs(z - cz) === 2) continue
-          world.set(x, y, z, stripe)
-        }
-      }
-    }
-    fill(cx - 2, y0 + 10, cz - 2, cx + 2, y0 + 10, cz + 2, B.PLANKS)
-    for (let x = cx - 1; x <= cx + 1; x += 1) for (let z = cz - 1; z <= cz + 1; z += 1) world.set(x, y0 + 11, z, x === cx && z === cz ? B.LAMP : B.GLASS)
-    fill(cx - 1, y0 + 12, cz - 1, cx + 1, y0 + 12, cz + 1, B.WOOL_RED)
-    // A little pool by the tower.
-    fill(cx + 4, y0 - 1, cz - 1, cx + 6, y0 - 1, cz + 1, B.WATER)
-    return { x: cx, y: y0 + 13, z: cz }
-  }
-  if (mapId === 'bricktown') {
-    // A brick clock tower on a stone square, lamps at the corners.
-    fill(cx - 5, y0 - 1, cz - 5, cx + 5, y0 - 1, cz + 5, B.STONE_BRICKS)
-    for (let y = y0; y < y0 + 9; y += 1) {
-      for (let x = cx - 2; x <= cx + 2; x += 1) {
-        for (let z = cz - 2; z <= cz + 2; z += 1) {
-          const edge = Math.abs(x - cx) === 2 || Math.abs(z - cz) === 2
-          const door = y < y0 + 2 && x === cx && Math.abs(z - cz) === 2
-          if (edge && !door) world.set(x, y, z, (y - y0) % 4 === 3 ? B.STONE_BRICKS : B.BRICK)
-        }
-      }
-    }
-    // Clock faces: a lamp in the middle of each side, high up.
-    for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) world.set(cx + dx, y0 + 6, cz + dz, B.LAMP)
-    fill(cx - 2, y0 + 9, cz - 2, cx + 2, y0 + 9, cz + 2, B.STONE_BRICKS)
-    fill(cx - 1, y0 + 10, cz - 1, cx + 1, y0 + 10, cz + 1, B.BRICK)
-    for (const [dx, dz] of [[-5, -5], [5, -5], [-5, 5], [5, 5]]) world.set(cx + dx, y0, cz + dz, B.LAMP)
-    // Stairs inside up to the roof.
-    for (let i = 0; i < 9; i += 1) world.set(cx - 1 + (i % 3), y0 + i, cz - 1 + Math.floor(i / 3) % 3, B.PLANKS)
-    return { x: cx, y: y0 + 11, z: cz }
-  }
-  if (mapId === 'frost') {
-    // An ice tower with a lookout on top.
-    for (let y = y0; y < y0 + 7; y += 1) {
-      for (let x = cx - 3; x <= cx + 3; x += 1) {
-        for (let z = cz - 3; z <= cz + 3; z += 1) {
-          const d = Math.max(Math.abs(x - cx), Math.abs(z - cz))
-          if (d === 3 && !(Math.abs(x - cx) === 3 && Math.abs(z - cz) === 3)) {
-            const door = (z === cz && x === cx + 3 && y < y0 + 2) || (x === cx && z === cz - 3 && y < y0 + 2)
-            if (!door) world.set(x, y, z, y % 3 === 0 ? B.SNOW : B.ICE)
-          }
-        }
-      }
-    }
-    fill(cx - 3, y0 + 7, cz - 3, cx + 3, y0 + 7, cz + 3, B.STONE_BRICKS)
-    for (const [dx, dz] of [[-3, -3], [3, -3], [-3, 3], [3, 3], [0, -3], [0, 3], [-3, 0], [3, 0]]) world.set(cx + dx, y0 + 8, cz + dz, B.SNOW)
-    world.set(cx, y0, cz, B.LAMP)
-    // Stairs up the inside.
-    for (let i = 0; i < 7; i += 1) {
-      const a = (i / 7) * Math.PI * 2
-      world.set(cx + Math.round(Math.cos(a) * 2), y0 + i, cz + Math.round(Math.sin(a) * 2), B.STONE_BRICKS)
-    }
-    return { x: cx, y: y0 + 8, z: cz }
-  }
-  // Meadow: a little temple with a gold roof and lamps.
-  fill(cx - 4, y0, cz - 4, cx + 4, y0, cz + 4, B.STONE_BRICKS)
-  for (const [dx, dz] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) {
-    fill(cx + dx, y0 + 1, cz + dz, cx + dx, y0 + 4, cz + dz, B.STONE_BRICKS)
-    world.set(cx + dx, y0 + 5, cz + dz, B.LAMP)
-  }
-  fill(cx - 4, y0 + 5, cz - 4, cx + 4, y0 + 5, cz + 4, B.PLANKS)
-  fill(cx - 2, y0 + 6, cz - 2, cx + 2, y0 + 6, cz + 2, B.GOLD)
-  for (const [dx, dz] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) world.set(cx + dx, y0 + 5, cz + dz, B.LAMP)
-  return { x: cx, y: y0 + 7, z: cz }
-}
+// --- The race course ------------------------------------------------------------------
 
-/** Free top cells of an island for decorations, away from `avoid` columns. */
-function freeTops(world, cells, avoid, top) {
-  return cells.filter((c) => !c.edge && world.get(c.x, top + 1, c.z) === B.AIR && !avoid.some((a) => Math.abs(a.x - c.x) <= 1 && Math.abs(a.z - c.z) <= 1))
+/** Fills the box between two corners (inclusive) with `id`. */
+function fillBox(world, x0, y0, z0, x1, y1, z1, id) {
+  for (let y = y0; y <= y1; y += 1) for (let x = x0; x <= x1; x += 1) for (let z = z0; z <= z1; z += 1) world.set(x, y, z, id)
 }
 
 /**
- * Builds a round's world.
- * @returns {{ world: VoxelWorld, spawns: {x,y,z}[], lucky: {x,y,z,rare}[], middle: {x,y,z} }}
- *   spawns are cage floors' standing spots (feet), one per island, in ring order.
+ * One section's layout, shared by every lane: lucky blocks (floor column 0..4, z
+ * offset, rare?) and the obstacle across the lane. Sections alternate a hurdle row
+ * (jump it) and stone pillars at the edges (go round them, or break them).
+ */
+function sectionPlan(rng, s, mode) {
+  const slots = [3, 7, 13, 17, 15].slice(0, Math.min(5, mode.luckyPerIsland + 1))
+  const lucky = slots.map((dz) => ({ col: Math.floor(rng() * LANE_W), dz, rare: rng() < mode.rareChance }))
+  const obstacle = s === 0 ? null : s % 2 ? 'hurdle' : 'pillars'
+  return { lucky, obstacle }
+}
+
+/**
+ * The plaza between the finish portals and the arena gate: upgrade pedestals and the
+ * shop stall in the corners by the arena, so the way from every portal to the gate
+ * stays clear.
+ */
+function buildPlaza(world) {
+  const y = TRACK_Y
+  const x0 = COURSE_X0 - 2
+  const x1 = COURSE_X0 + COURSE_W + 1
+  for (let x = x0; x <= x1; x += 1) {
+    for (let z = PLAZA_Z0; z <= PLAZA_Z1; z += 1) {
+      const edge = x === x0 || x === x1 || z === PLAZA_Z1
+      world.set(x, y, z, edge ? B.GOLD : B.QUARTZ)
+      world.set(x, y - 1, z, B.QUARTZ)
+    }
+  }
+  // A low quartz rail round the open sides, broken at the arena gate.
+  for (let z = PLAZA_Z0; z <= PLAZA_Z1; z += 1) {
+    world.set(x0, y + 1, z, B.QUARTZ)
+    world.set(x1, y + 1, z, B.QUARTZ)
+  }
+  for (let x = x0; x <= x1; x += 1) if (Math.abs(x + 0.5 - ARENA.x) > 4) world.set(x, y + 1, PLAZA_Z1, B.QUARTZ)
+
+  // Upgrade pedestals: stone brick plinths with log corner posts and a gold top.
+  const pedestals = []
+  for (const side of [-1, 1]) {
+    for (let k = 0; k < 3; k += 1) {
+      const px = Math.round(ARENA.x + side * (17 + k * 5))
+      const pz = PLAZA_Z1 - 4 - (k === 1 ? 4 : 0)
+      fillBox(world, px - 1, y + 1, pz - 1, px + 1, y + 2, pz + 1, B.STONE_BRICKS)
+      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) fillBox(world, px + dx, y + 1, pz + dz, px + dx, y + 2, pz + dz, B.LOG)
+      world.set(px, y + 3, pz, B.GOLD)
+      pedestals.push({ x: px + 0.5, y: y + 4, z: pz + 0.5 })
+    }
+  }
+
+  // The diamond shop: a counter under a striped ice-blue awning, left of the gate.
+  const sx = Math.round(ARENA.x - 11)
+  const sz = PLAZA_Z1 - 3
+  fillBox(world, sx - 2, y + 1, sz, sx + 2, y + 1, sz, B.PLANKS)
+  for (const dx of [-2, 2]) for (const dz of [-1, 1]) fillBox(world, sx + dx, y + 1, sz + dz, sx + dx, y + 3, sz + dz, B.LOG)
+  for (let dx = -2; dx <= 2; dx += 1) for (let dz = -1; dz <= 1; dz += 1) world.set(sx + dx, y + 4, sz + dz, (dx + 2) % 2 ? B.WOOL_WHITE : B.ICE)
+  world.set(sx, y + 2, sz, B.ORE)
+
+  // Cosmetic displays: dark plinths with a lamp on top, right of the gate.
+  for (let k = 0; k < 3; k += 1) {
+    const px = Math.round(ARENA.x + 7 + k * 2)
+    world.set(px, y + 1, PLAZA_Z1 - 2, B.DARKSTONE)
+    world.set(px, y + 2, PLAZA_Z1 - 2, B.LAMP)
+  }
+
+  return { pedestals, shop: { x: sx + 0.5, y: y + 1, z: sz + 0.5 } }
+}
+
+/**
+ * The colosseum, in the round's theme (the desert one is sandstone on sand): a floor
+ * with a ring set in it and cover pillars, a ring wall too high to jump, tiered seats
+ * and a tall outer wall with windows and crenellations. Its gate faces the plaza.
+ */
+function buildArena(world, theme) {
+  const y = TRACK_Y
+  const { x: cx, z: cz } = ARENA
+  const R = ARENA_R
+  for (let x = Math.floor(cx - ARENA_OUTER); x <= cx + ARENA_OUTER; x += 1) {
+    for (let z = Math.floor(cz - ARENA_OUTER); z <= cz + ARENA_OUTER; z += 1) {
+      const r = Math.hypot(x + 0.5 - cx, z + 0.5 - cz)
+      if (r >= ARENA_OUTER) continue
+      world.set(x, y - 1, z, B.SANDSTONE)
+      world.set(x, y - 2, z, B.SANDSTONE)
+      if (r < R) {
+        // The floor, with a ring round the middle.
+        world.set(x, y, z, r >= 9 && r < 10 ? theme.inlay : theme.floor)
+        continue
+      }
+      world.set(x, y, z, B.SANDSTONE)
+      const outer = r >= ARENA_OUTER - 2
+      // The ring wall (too high to jump), seats stepping up outward, the outer wall.
+      const top = r < R + 1 ? y + 3 : outer ? y + 12 : y + 4 + Math.floor(r - R - 1)
+      const id = r < R + 1 ? theme.wall : outer ? theme.outer : theme.seats
+      for (let yy = y + 1; yy <= top; yy += 1) world.set(x, yy, z, id)
+      if (outer) {
+        const seg = Math.floor(((Math.atan2(z + 0.5 - cz, x + 0.5 - cx) + Math.PI) / (Math.PI * 2)) * 48)
+        // Windows high in the outer wall, crenellations on top (every fourth one gold),
+        // a stone brick band round the foot of the outside.
+        if (seg % 3 === 0) for (let yy = y + 8; yy <= y + 10; yy += 1) world.set(x, yy, z, B.AIR)
+        if (seg % 2 === 0) world.set(x, top + 1, z, seg % 8 === 0 ? theme.trim : theme.outer)
+        if (r >= ARENA_OUTER - 1) for (let yy = y + 1; yy <= y + 2; yy += 1) world.set(x, yy, z, theme.band)
+      }
+    }
+  }
+  // The gate: a tunnel through the walls from the plaza, quartz under foot.
+  for (let x = Math.floor(cx - 2.5); x <= cx + 2; x += 1) {
+    for (let z = PLAZA_Z1; z < cz; z += 1) {
+      if (Math.hypot(x + 0.5 - cx, z + 0.5 - cz) < R) continue
+      world.set(x, y, z, B.QUARTZ)
+      world.set(x, y - 1, z, B.QUARTZ)
+      for (let yy = y + 1; yy <= y + 4; yy += 1) world.set(x, yy, z, B.AIR)
+    }
+  }
+  // Cover: quartz blocks with stone brick caps and slim stone brick columns, in turn,
+  // round the middle (none right in front of the gate).
+  for (let k = 0; k < 8; k += 1) {
+    const a = (k / 8) * Math.PI * 2 + Math.PI / 8
+    const px = Math.floor(cx + Math.cos(a) * 15)
+    const pz = Math.floor(cz + Math.sin(a) * 15)
+    if (k % 2 === 0) {
+      fillBox(world, px, y + 1, pz, px + 1, y + 3, pz + 1, theme.cover)
+      fillBox(world, px, y + 4, pz, px + 1, y + 4, pz + 1, theme.cap)
+    } else {
+      fillBox(world, px, y + 1, pz, px, y + 4, pz, theme.column)
+    }
+  }
+  // Where fighters line up for the battle: a ring round the middle.
+  const spawns = []
+  for (let k = 0; k < LANES; k += 1) {
+    const a = (k / LANES) * Math.PI * 2 + Math.PI / LANES
+    spawns.push({ x: Math.floor(cx + Math.cos(a) * 21) + 0.5, y: y + 1, z: Math.floor(cz + Math.sin(a) * 21) + 0.5 })
+  }
+  return spawns
+}
+
+/**
+ * The lanes: floor, rails and the invisible wall over them, the start pads (with the
+ * glass cages floating over them when `cages`), the checkered strips, the sections'
+ * obstacles and lucky blocks (the same in every lane), a Mega block before the finish
+ * and the finish portals. Returns `{ spawns, lucky, checkpoints }`.
+ */
+function buildCourse(world, plans, cages) {
+  const y = TRACK_Y
+  const spawns = []
+  const lucky = []
+  const checkpoints = []
+  for (let s = 1; s < SECTIONS; s += 1) checkpoints.push(LANE_START + s * SECTION_LEN)
+  const stripes = [LANE_START, LANE_START + 1, ...checkpoints, LANE_END - 2, LANE_END - 1]
+
+  for (let i = 0; i < LANES; i += 1) {
+    const floor = LANE_FLOORS[i]
+    const rail = LANE_RAILS[i]
+    const x0 = laneX0(i)
+    const xr = x0 + LANE_PITCH - 1
+    const fx0 = x0 + 1
+    const fx1 = x0 + LANE_W
+    // The floor (under the rails too), the rails, the invisible wall above them.
+    for (let z = START_Z - 1; z <= LANE_END; z += 1) {
+      for (let x = x0; x <= xr; x += 1) world.set(x, y, z, floor)
+      for (const x of [x0, xr]) {
+        world.set(x, y + 1, z, rail)
+        for (let yy = y + 2; yy <= y + 5; yy += 1) world.set(x, yy, z, B.BARRIER)
+      }
+    }
+    // The back of the start pad (facing the lobby), walled the same way.
+    for (let x = fx0; x <= fx1; x += 1) {
+      world.set(x, y + 1, START_Z - 1, rail)
+      for (let yy = y + 2; yy <= y + 5; yy += 1) world.set(x, yy, START_Z - 1, B.BARRIER)
+    }
+    // The cage floats over the start pad: a glass floor, walls and a lid. When it opens
+    // you drop into your lane.
+    const sx = Math.floor(laneMidX(i))
+    const feet = y + 1 + CAGE_LIFT
+    if (cages) {
+      world.set(sx, feet - 1, SPAWN_Z, B.CAGE)
+      for (let yy = feet; yy <= feet + 2; yy += 1) {
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) world.set(sx + dx, yy, SPAWN_Z + dz, B.CAGE)
+      }
+      world.set(sx, feet + 3, SPAWN_Z, B.CAGE)
+    }
+    spawns.push({ x: sx + 0.5, y: feet, z: SPAWN_Z + 0.5, yaw: Math.PI })
+
+    // Checkered strips: the start line, each checkpoint, the finish line.
+    for (let x = fx0; x <= fx1; x += 1) for (const z of stripes) world.set(x, y, z, B.CHECKER)
+
+    plans.forEach((plan, s) => {
+      const z0 = LANE_START + s * SECTION_LEN
+      if (plan.obstacle === 'hurdle') {
+        for (let x = fx0; x <= fx1; x += 1) world.set(x, y + 1, z0 + 10, B.STONE_BRICKS)
+      } else if (plan.obstacle === 'pillars') {
+        for (const x of [fx0, fx1]) fillBox(world, x, y + 1, z0 + 9, x, y + 2, z0 + 11, B.STONE)
+      }
+      for (const l of plan.lucky) {
+        const lx = fx0 + l.col
+        const lz = z0 + l.dz
+        world.set(lx, y + 1, lz, l.rare ? B.LUCKY_RARE : B.LUCKY)
+        lucky.push({ x: lx, y: y + 1, z: lz, rare: l.rare, lane: i })
+      }
+    })
+    // A Mega Lucky Block just before the finish line.
+    world.set(sx, y + 1, LANE_END - 4, B.LUCKY_RARE)
+    lucky.push({ x: sx, y: y + 1, z: LANE_END - 4, rare: true, lane: i })
+
+    // The finish portal: lane-coloured posts, a checkered lintel, a glowing pane.
+    for (let yy = y + 1; yy <= y + 5; yy += 1) {
+      world.set(x0, yy, LANE_END, rail)
+      world.set(xr, yy, LANE_END, rail)
+      for (let x = fx0; x <= fx1; x += 1) world.set(x, yy, LANE_END, B.PORTAL)
+    }
+    for (let x = x0; x <= xr; x += 1) world.set(x, y + 6, LANE_END, x % 2 ? B.CHECKER : rail)
+  }
+  return { spawns, lucky, checkpoints }
+}
+
+/**
+ * The lobby (the "hub"): a small fenced plaza floating right in front of the lanes'
+ * start, so the whole race lies ahead of you while you wait. A gold runway runs from the spawn up
+ * to the start line between showcase pedestals and candy canes; the two case stalls sit
+ * by the spawn, the leaderboard on the west wall, a fountain on the east side, with
+ * flower beds, hedges, little trees and lamp posts round the edge. It is in the round's
+ * world too (built the same way every time), so the lobby and the round look like one
+ * place: when the round starts you're simply up in your cage over your lane.
+ */
+function buildHub(world) {
+  const rng = mulberry32(1337)
+  const y = TRACK_Y
+  const X0 = COURSE_X0 - 2
+  const X1 = COURSE_X0 + COURSE_W + 1
+  const cx = Math.floor(ARENA.x)
+  const set = (x, yy, z, id) => world.set(x, yy, z, id)
+  const fill = (x0, y0, z0, x1, y1, z1, id) => fillBox(world, x0, y0, z0, x1, y1, z1, id)
+  // Rounded corners on the lobby's far (south) side; it meets the lanes square on.
+  const inHub = (x, z) => x >= X0 && x <= X1 && z >= HUB_Z0 && z <= HUB_Z1 && !(Math.min(x - X0, X1 - x) + (z - HUB_Z0) < 6)
+  const edgeDist = (x, z) => Math.min(x - X0, X1 - x, z - HUB_Z0)
+
+  // The floor: stone bricks with a quartz rim, and a tapering rocky underside.
+  for (let x = X0; x <= X1; x += 1) {
+    for (let z = HUB_Z0; z <= HUB_Z1; z += 1) {
+      if (!inHub(x, z)) continue
+      const rim = !inHub(x - 1, z) || !inHub(x + 1, z) || !inHub(x, z - 1)
+      set(x, y, z, rim ? B.QUARTZ : B.STONE_BRICKS)
+      const depth = Math.min(9, 2 + Math.floor(edgeDist(x, z) * 0.5 + rng() * 1.5))
+      for (let d = 1; d <= depth; d += 1) set(x, y - d, z, d < 3 ? B.DIRT : rng() < 0.08 ? B.ORE : B.STONE)
+    }
+  }
+
+  // A fence all round (a quartz wall with glass on top: too high to jump, easy to see
+  // through), quartz posts with lamps every few blocks. The lanes' own back wall closes
+  // the north side; the fence closes the corners beside it.
+  let post = 0
+  const fence = (x, z) => {
+    post += 1
+    const isPost = post % 6 === 0
+    set(x, y + 1, z, isPost ? B.STONE_BRICKS : B.QUARTZ)
+    set(x, y + 2, z, isPost ? B.STONE_BRICKS : B.GLASS)
+    if (isPost) set(x, y + 3, z, B.LAMP)
+  }
+  for (let x = X0; x <= X1; x += 1) {
+    for (let z = HUB_Z0; z <= HUB_Z1; z += 1) {
+      if (!inHub(x, z)) continue
+      const rim = !inHub(x - 1, z) || !inHub(x + 1, z) || !inHub(x, z - 1)
+      const besideLanes = z === HUB_Z1 && (x < COURSE_X0 || x >= COURSE_X0 + COURSE_W)
+      if (rim || besideLanes) fence(x, z)
+    }
+  }
+
+  // The gold runway, quartz edged, from the spawn to the start line.
+  for (let z = HUB_Z0 + 4; z <= HUB_Z1; z += 1) for (let x = cx - 3; x <= cx + 2; x += 1) set(x, y, z, x === cx - 3 || x === cx + 2 ? B.QUARTZ : B.GOLD)
+  // A checkered start strip right in front of the lanes.
+  for (let x = X0 + 1; x < X1; x += 1) set(x, y, HUB_Z1, (x + HUB_Z1) % 2 ? B.CHECKER : B.QUARTZ)
+
+  // Showcase pedestals along the runway (the diamond shop's best items float over them).
+  const pedestals = []
+  for (const z of [16, 24]) {
+    for (const side of [-1, 1]) {
+      const px = cx - 0.5 + side * 7.5
+      const x = Math.floor(px)
+      fill(x - 1, y + 1, z - 1, x + 1, y + 2, z + 1, B.STONE_BRICKS)
+      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) fill(x + dx, y + 1, z + dz, x + dx, y + 2, z + dz, B.LOG)
+      set(x, y + 3, z, B.GOLD)
+      pedestals.push({ x: x + 0.5, y: y + 4.6, z: z + 0.5 })
+    }
+  }
+
+  // Candy canes in pairs along the runway.
+  for (const z of [10, 20, 28]) {
+    for (const side of [-1, 1]) {
+      const x = side < 0 ? cx - 5 : cx + 4
+      fill(x, y + 1, z, x, y + 4, z, B.CANDY_STRIPE)
+      set(x + side, y + 5, z, B.CANDY_STRIPE)
+      set(x + side * 2, y + 4, z, B.CANDY_STRIPE)
+    }
+  }
+
+  // The case stall beside the spawn: striped roofs, the case floating inside.
+  const stations = []
+  const stall = (x, z, id, block, stripe) => {
+    fill(x - 3, y, z - 3, x + 3, y, z + 3, B.STONE_BRICKS)
+    fill(x - 1, y + 1, z - 1, x + 1, y + 1, z + 1, block)
+    for (const [dx, dz] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) fill(x + dx, y + 1, z + dz, x + dx, y + 4, z + dz, B.LOG)
+    for (let dx = -3; dx <= 3; dx += 1) for (let dz = -3; dz <= 3; dz += 1) set(x + dx, y + 5, z + dz, (dx + 3) % 2 ? B.WOOL_WHITE : stripe)
+    for (let dx = -2; dx <= 2; dx += 1) set(x + dx, y + 6, z, (dx + 2) % 2 ? B.WOOL_WHITE : stripe)
+    stations.push({ id, x: x + 0.5, y: y + 2, z: z + 0.5, r: 4 })
+  }
+  stall(cx + 14, HUB_Z0 + 11, 'case:sword', B.WOOL_BLUE, B.WOOL_BLUE)
+
+  // The leaderboard on the west side, facing the runway.
+  const bx = X0 + 1
+  for (let z = HUB_Z0 + 16; z <= HUB_Z0 + 28; z += 1) {
+    for (let yy = y + 1; yy <= y + 8; yy += 1) {
+      const frame = z === HUB_Z0 + 16 || z === HUB_Z0 + 28 || yy === y + 1 || yy === y + 8
+      set(bx, yy, z, frame ? B.QUARTZ : B.DARKSTONE)
+    }
+  }
+  set(bx, y + 9, HUB_Z0 + 16, B.LAMP)
+  set(bx, y + 9, HUB_Z0 + 28, B.LAMP)
+
+  // A fountain on the east side.
+  const fx = X1 - 7
+  const fz = HUB_Z0 + 22
+  for (let x = fx - 2; x <= fx + 2; x += 1) for (let z = fz - 2; z <= fz + 2; z += 1) set(x, y + 1, z, Math.abs(x - fx) === 2 || Math.abs(z - fz) === 2 ? B.QUARTZ : B.WATER)
+  fill(fx, y + 1, fz, fx, y + 2, fz, B.QUARTZ)
+  set(fx, y + 3, fz, B.WATER)
+
+  // Flower beds and hedges along the edges, a little tree in each of the far corners,
+  // lamp posts round the rim.
+  for (let x = X0 + 2; x <= X1 - 2; x += 1) {
+    for (let z = HUB_Z0 + 1; z <= HUB_Z1 - 2; z += 1) {
+      if (!inHub(x, z) || world.get(x, y + 1, z) !== B.AIR || world.get(x, y, z) !== B.STONE_BRICKS) continue
+      const d = edgeDist(x, z)
+      if (d === 1 && rng() < 0.7) {
+        set(x, y, z, B.GRASS)
+        set(x, y + 1, z, rng() < 0.4 ? B.LEAVES : [B.FLOWER_RED, B.FLOWER_YELLOW, B.TALL_GRASS][Math.floor(rng() * 3)])
+      }
+    }
+  }
+  for (const [tx, tz] of [[X0 + 5, HUB_Z0 + 5], [X1 - 5, HUB_Z0 + 5]]) {
+    fill(tx - 1, y, tz - 1, tx + 1, y, tz + 1, B.GRASS)
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) set(tx + dx, y + 1, tz + dz, B.AIR)
+    tree(world, MAPS.meadow, tx, y + 1, tz, rng)
+  }
+  for (let x = X0 + 6; x <= X1 - 6; x += 9) {
+    if (Math.abs(x - cx) < 6 || !inHub(x, HUB_Z0 + 1)) continue
+    fill(x, y + 1, HUB_Z0 + 1, x, y + 2, HUB_Z0 + 1, B.LOG)
+    set(x, y + 3, HUB_Z0 + 1, B.LAMP)
+  }
+  for (let z = HUB_Z0 + 8; z <= HUB_Z1 - 4; z += 7) {
+    if (z >= HUB_Z0 + 15 && z <= HUB_Z0 + 29) continue
+    fill(X0 + 1, y + 1, z, X0 + 1, y + 2, z, B.LOG)
+    set(X0 + 1, y + 3, z, B.LAMP)
+    fill(X1 - 1, y + 1, z, X1 - 1, y + 2, z, B.LOG)
+    set(X1 - 1, y + 3, z, B.LAMP)
+  }
+
+  return {
+    spawn: { x: cx + 0.5 - 0.5, y: y + 1, z: HUB_Z0 + 6.5, yaw: Math.PI },
+    stations,
+    pedestals,
+    board: { x: bx + 0.52, y: y + 4.5, z: HUB_Z0 + 22.5, w: 11, h: 6, ry: Math.PI / 2 },
+    title: { x: cx, y: y + 14, z: START_Z + 4 },
+  }
+}
+
+/**
+ * Builds a round's world: the lobby in front, then the race course (the map picks the
+ * sky and the arena's theme).
+ * @returns {{ world: VoxelWorld, spawns: {x,y,z,yaw}[], lucky: {x,y,z,rare,lane}[],
+ *   middle: {x,y,z}, arenaSpawns: {x,y,z}[], checkpoints: number[], finishZ: number,
+ *   pedestals: {x,y,z}[], shop: {x,y,z} }}
+ *   spawns are the floating cages' floors (feet), one per lane, in lane order;
+ *   checkpoints the z of each checkpoint strip after the start line.
  */
 export function generateMatch(mapId, seed, modeId = 'classic') {
-  const map = MAPS[mapId] || MAPS.meadow
   const mode = MODES[modeId] || MODES.classic
   const rng = mulberry32(seed)
   const world = new VoxelWorld(MATCH_SIZE.x, MATCH_SIZE.y, MATCH_SIZE.z)
-  const spawns = []
-  const lucky = []
-  const luckyId = (rare) => (rare ? B.LUCKY_RARE : B.LUCKY)
-
-  // Spawn islands.
-  for (let i = 0; i < 8; i += 1) {
-    const a = (i / 8) * Math.PI * 2
-    const cx = Math.round(CENTER.x + Math.cos(a) * SPAWN_RING)
-    const cz = Math.round(CENTER.z + Math.sin(a) * SPAWN_RING)
-    const cells = island(world, rng, map, cx, cz, 5.6, ISLAND_TOP, 9)
-    // Cage above the middle of the island.
-    const floorY = ISLAND_TOP + 5
-    world.set(cx, floorY, cz, B.CAGE)
-    for (let y = floorY + 1; y <= floorY + 3; y += 1) {
-      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) world.set(cx + dx, y, cz + dz, B.CAGE)
-    }
-    world.set(cx, floorY + 4, cz, B.CAGE)
-    spawns.push({ x: cx + 0.5, y: floorY + 1, z: cz + 0.5 })
-
-    // Lucky blocks in a loose triangle around the middle, never under the cage.
-    const avoid = [{ x: cx, z: cz }]
-    const count = mode.luckyPerIsland
-    for (let k = 0; k < count; k += 1) {
-      const la = a + Math.PI + ((k - (count - 1) / 2) * 1.5) + (rng() - 0.5) * 0.3
-      const lx = Math.round(cx + Math.cos(la) * 2.6)
-      const lz = Math.round(cz + Math.sin(la) * 2.6)
-      if (world.get(lx, ISLAND_TOP, lz) === B.AIR) continue
-      const rare = rng() < mode.rareChance
-      world.set(lx, ISLAND_TOP + 1, lz, luckyId(rare))
-      lucky.push({ x: lx, y: ISLAND_TOP + 1, z: lz, rare })
-      avoid.push({ x: lx, z: lz })
-    }
-    // A tree at the back, and a few flowers.
-    const free = freeTops(world, cells, avoid, ISLAND_TOP)
-    const back = free
-      .map((c) => ({ c, d: Math.hypot(c.x - (cx + Math.cos(a) * 3), c.z - (cz + Math.sin(a) * 3)) }))
-      .sort((p, q) => p.d - q.d)[0]
-    if (back) {
-      tree(world, map, back.c.x, ISLAND_TOP + 1, back.c.z, rng)
-      avoid.push(back.c)
-    }
-    for (const c of freeTops(world, cells, avoid, ISLAND_TOP)) {
-      if (rng() < (map.decoChance ?? 0.12)) world.set(c.x, ISLAND_TOP + 1, c.z, map.deco[Math.floor(rng() * map.deco.length)])
-    }
+  world.groundY = TRACK_Y
+  const plans = Array.from({ length: SECTIONS }, (_, s) => sectionPlan(rng, s, mode))
+  buildHub(world)
+  const course = buildCourse(world, plans, true)
+  const plaza = buildPlaza(world)
+  const arenaSpawns = buildArena(world, ARENA_THEMES[mapId] || ARENA_THEMES.desert)
+  return {
+    world,
+    spawns: course.spawns,
+    lucky: course.lucky,
+    middle: { x: ARENA.x, y: TRACK_Y + 1, z: ARENA.z },
+    arenaSpawns,
+    checkpoints: course.checkpoints,
+    finishZ: LANE_END,
+    pedestals: plaza.pedestals,
+    shop: plaza.shop,
   }
-
-  // Islets between the spawn islands, one lucky block each.
-  for (let i = 0; i < 4; i += 1) {
-    const a = ((i + 0.5) / 4) * Math.PI * 2 + Math.PI / 8
-    const cx = Math.round(CENTER.x + Math.cos(a) * ISLET_RING)
-    const cz = Math.round(CENTER.z + Math.sin(a) * ISLET_RING)
-    const top = ISLAND_TOP - 1
-    island(world, rng, map, cx, cz, 2.6, top, 4)
-    const rare = rng() < Math.max(0.3, mode.rareChance)
-    world.set(cx, top + 1, cz, luckyId(rare))
-    lucky.push({ x: cx, y: top + 1, z: cz, rare })
-  }
-
-  // The middle island.
-  const midTop = ISLAND_TOP + 1
-  const midCells = island(world, rng, map, CENTER.x, CENTER.z, 11, midTop, 13)
-  const peak = landmark(world, mapId, CENTER.x, midTop, CENTER.z)
-  world.set(peak.x, peak.y, peak.z, B.LUCKY_RARE)
-  lucky.push({ x: peak.x, y: peak.y, z: peak.z, rare: true })
-  for (let k = 0; k < 4; k += 1) {
-    const a = (k / 4) * Math.PI * 2 + Math.PI / 4
-    const lx = Math.round(CENTER.x + Math.cos(a) * 7)
-    const lz = Math.round(CENTER.z + Math.sin(a) * 7)
-    if (world.get(lx, midTop, lz) === B.AIR || world.get(lx, midTop + 1, lz) !== B.AIR) continue
-    world.set(lx, midTop + 1, lz, B.LUCKY_RARE)
-    lucky.push({ x: lx, y: midTop + 1, z: lz, rare: true })
-  }
-  const midFree = freeTops(world, midCells, lucky, midTop).filter((c) => Math.hypot(c.x - CENTER.x, c.z - CENTER.z) > 6)
-  for (const c of midFree) {
-    if (rng() < 0.03) tree(world, map, c.x, midTop + 1, c.z, rng)
-    else if (rng() < (map.decoChance ?? 0.1)) world.set(c.x, midTop + 1, c.z, map.deco[Math.floor(rng() * map.deco.length)])
-  }
-
-  return { world, spawns, lucky, middle: { x: CENTER.x + 0.5, y: midTop + 1, z: CENTER.z + 0.5 } }
 }
 
 // --- The lobby ----------------------------------------------------------------------------
 
-export const LOBBY_SIZE = { x: 72, y: 40, z: 72 }
-export const LOBBY_TOP = 20
-
 /**
- * The lobby: a meadow island with a stone plaza round a giant lucky block monument,
- * paths lit by lamp posts, two fountains, market-stall case stations, hedges, flower
- * beds, banners and the leaderboard wall. Static: nobody can break or place blocks here.
+ * The lobby's world: the hub, and the whole course ahead of it (lucky blocks on show,
+ * no cages) with the plaza and the desert arena at the end - the same layout as a
+ * round's, so stepping into a round never changes the view. The wall at the back of the
+ * start pads keeps everyone on the hub. Static: nobody can break or place blocks here.
  */
 export function generateLobby() {
-  const map = MAPS.meadow
-  const rng = mulberry32(1337)
-  const world = new VoxelWorld(LOBBY_SIZE.x, LOBBY_SIZE.y, LOBBY_SIZE.z)
-  const cx = 36
-  const cz = 36
-  const top = LOBBY_TOP
-  const cells = island(world, rng, map, cx, cz, 25, top, 14)
-  const set = (x, y, z, id) => world.set(x, y, z, id)
-  const fill = (x0, y0, z0, x1, y1, z1, id) => {
-    for (let y = y0; y <= y1; y += 1) for (let x = x0; x <= x1; x += 1) for (let z = z0; z <= z1; z += 1) set(x, y, z, id)
-  }
-  const onIsland = (x, z) => world.isSolid(x, top, z)
-  const lamp = (x, z, h = 2) => {
-    if (!onIsland(x, z)) return
-    for (let y = 1; y <= h; y += 1) set(x, top + y, z, B.LOG)
-    set(x, top + h + 1, z, B.LAMP)
-  }
-
-  // Plaza: stone bricks with a quartz rim, round the middle.
-  for (const c of cells) {
-    const d = Math.hypot(c.x - cx, c.z - cz)
-    if (d <= 9.4) set(c.x, top, c.z, B.STONE_BRICKS)
-    else if (d <= 10.5) set(c.x, top, c.z, B.QUARTZ)
-  }
-  // Paths out to the four edges, three wide.
-  for (const c of cells) {
-    const d = Math.hypot(c.x - cx, c.z - cz)
-    if (d > 10.5 && d < 23 && (Math.abs(c.x - cx) <= 1 || Math.abs(c.z - cz) <= 1)) set(c.x, top, c.z, B.PATH)
-  }
-
-  // The monument: quartz and gold steps, the giant lucky block, lamps at the corners.
-  fill(cx - 3, top + 1, cz - 3, cx + 3, top + 1, cz + 3, B.QUARTZ)
-  fill(cx - 2, top + 2, cz - 2, cx + 2, top + 2, cz + 2, B.GOLD)
-  fill(cx - 1, top + 3, cz - 1, cx + 1, top + 5, cz + 1, B.LUCKY)
-  for (const [dx, dz] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) {
-    fill(cx + dx, top + 2, cz + dz, cx + dx, top + 3, cz + dz, B.QUARTZ)
-    set(cx + dx, top + 4, cz + dz, B.LAMP)
-  }
-
-  // Banners round the plaza.
-  const bannerColors = [B.WOOL_RED, B.WOOL_BLUE, B.WOOL_YELLOW, B.WOOL_WHITE]
-  for (let i = 0; i < 8; i += 1) {
-    const a = ((i + 0.5) / 8) * Math.PI * 2
-    const x = Math.round(cx + Math.cos(a) * 9.6)
-    const z = Math.round(cz + Math.sin(a) * 9.6)
-    fill(x, top + 1, z, x, top + 4, z, B.LOG)
-    set(x, top + 5, z, B.LAMP)
-    const col = bannerColors[i % bannerColors.length]
-    const ox = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a)) ? 0 : Math.sign(Math.cos(a)) || 1
-    const oz = ox === 0 ? Math.sign(Math.sin(a)) || 1 : 0
-    set(x + ox, top + 4, z + oz, col)
-    set(x + ox, top + 3, z + oz, col)
-  }
-
-  // Lamp posts along the paths, both sides.
-  for (const r of [14, 19]) {
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const px = cx + dx * r
-      const pz = cz + dz * r
-      lamp(px + dz * 3, pz + dx * 3)
-      lamp(px - dz * 3, pz - dx * 3)
-    }
-  }
-
-  // Fountains in the two back quadrants: a stone rim, water, a quartz spout.
-  const fountain = (fx, fz) => {
-    fill(fx - 3, top, fz - 3, fx + 3, top, fz + 3, B.STONE_BRICKS)
-    for (let x = fx - 3; x <= fx + 3; x += 1) {
-      for (let z = fz - 3; z <= fz + 3; z += 1) {
-        const rim = Math.abs(x - fx) === 3 || Math.abs(z - fz) === 3
-        set(x, top + 1, z, rim ? B.STONE_BRICKS : B.WATER)
-      }
-    }
-    fill(fx, top + 1, fz, fx, top + 3, fz, B.QUARTZ)
-    set(fx, top + 4, fz, B.WATER)
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) set(fx + dx, top + 3, fz + dz, B.WATER)
-    // Benches facing it.
-    for (const [bx, bz] of [[fx - 5, fz], [fx + 5, fz]]) if (onIsland(bx, bz)) fill(bx, top + 1, bz - 1, bx, top + 1, bz + 1, B.PLANKS)
-  }
-  fountain(cx - 13, cz - 9)
-  fountain(cx + 13, cz - 9)
-
-  // Case stations: market stalls with striped roofs, the case floating inside.
-  const stations = []
-  const stall = (x, z, id, block, stripe) => {
-    fill(x - 3, top, z - 3, x + 3, top, z + 3, B.STONE_BRICKS)
-    fill(x - 1, top + 1, z - 1, x + 1, top + 1, z + 1, block)
-    for (const [dx, dz] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) fill(x + dx, top + 1, z + dz, x + dx, top + 4, z + dz, B.LOG)
-    for (let dx = -3; dx <= 3; dx += 1) for (let dz = -3; dz <= 3; dz += 1) set(x + dx, top + 5, z + dz, (dx + 3) % 2 ? B.WOOL_WHITE : stripe)
-    for (let dx = -2; dx <= 2; dx += 1) set(x + dx, top + 6, z, (dx + 2) % 2 ? B.WOOL_WHITE : stripe)
-    set(x - 3, top + 1, z - 4, B.LAMP)
-    set(x + 3, top + 1, z - 4, B.LAMP)
-    stations.push({ id, x: x + 0.5, y: top + 2, z: z + 0.5, r: 4 })
-  }
-  stall(cx - 12, cz + 9, 'case:cape', B.GOLD, B.WOOL_YELLOW)
-  stall(cx + 12, cz + 9, 'case:sword', B.WOOL_BLUE, B.WOOL_BLUE)
-
-  // Leaderboard wall at the back, framed in quartz with lamps.
-  const boardZ = cz - 17
-  for (let x = cx - 7; x <= cx + 7; x += 1) {
-    for (let y = top + 1; y <= top + 8; y += 1) {
-      const frame = x === cx - 7 || x === cx + 7 || y === top + 1 || y === top + 8
-      set(x, y, boardZ, frame ? B.QUARTZ : B.DARKSTONE)
-    }
-  }
-  set(cx - 7, top + 9, boardZ, B.LAMP)
-  set(cx + 7, top + 9, boardZ, B.LAMP)
-
-  // A hedge ring with gaps for the paths and the stations, flower beds inside it.
-  const avoid = [...stations, { x: cx - 13, z: cz - 9 }, { x: cx + 13, z: cz - 9 }]
-  const nearSomething = (x, z, r) => avoid.some((a) => Math.hypot(a.x - x, a.z - z) < r)
-  for (const c of cells) {
-    const d = Math.hypot(c.x - cx, c.z - cz)
-    const onPath = Math.abs(c.x - cx) <= 2 || Math.abs(c.z - cz) <= 2
-    if (world.get(c.x, top, c.z) !== map.top || c.edge || onPath || nearSomething(c.x, c.z, 5.5)) continue
-    if (world.get(c.x, top + 1, c.z) !== B.AIR) continue
-    if (d > 20.5 && d < 21.5) set(c.x, top + 1, c.z, B.LEAVES)
-    else if (d > 11.5 && d < 13 && rng() < 0.55) set(c.x, top + 1, c.z, rng() < 0.5 ? B.FLOWER_RED : B.FLOWER_YELLOW)
-    else if (d > 15 && d < 20 && rng() < 0.03) tree(world, map, c.x, top + 1, c.z, rng)
-    else if (rng() < 0.1) set(c.x, top + 1, c.z, map.deco[Math.floor(rng() * map.deco.length)])
-  }
-
-  return {
-    world,
-    spawn: { x: cx + 0.5, y: top + 1, z: cz + 11.5 },
-    stations,
-    board: { x: cx + 0.5, y: top + 4.5, z: boardZ + 1.02, w: 13, h: 6 },
-    center: { x: cx, z: cz },
-  }
+  const world = new VoxelWorld(MATCH_SIZE.x, MATCH_SIZE.y, MATCH_SIZE.z)
+  world.groundY = TRACK_Y
+  const hub = buildHub(world)
+  const rng = mulberry32(2024)
+  buildCourse(world, Array.from({ length: SECTIONS }, (_, s) => sectionPlan(rng, s, MODES.classic)), false)
+  buildPlaza(world)
+  buildArena(world, ARENA_THEMES.desert)
+  return { world, ...hub, center: { x: hub.title.x, z: hub.title.z } }
 }

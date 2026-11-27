@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
 
+import { ARENA, ARENA_OUTER, HUB_Z0, LANE_START, TRACK_Y } from '@shared/maps'
 import { BLOCKS, raycastVoxels } from '@shared/voxel'
 
 import { runtime } from '../runtime'
@@ -54,9 +55,16 @@ export function placeCamera(camera, game, b, eyeY, dt, now) {
       else camera.position.lerp(camPos, Math.min(1, dt * 10))
       camera.lookAt(camTarget)
     } else {
-      // Nobody left to watch: hover over the middle.
-      camera.position.set(56, 50, 80)
-      camera.lookAt(56, 30, 56)
+      // Nobody to follow yet: look over the course from above the lobby, or over the
+      // arena once the battle is on.
+      const battle = game.phase.stage === 'battle' || game.phase.stage === 'arena'
+      if (battle) {
+        camera.position.set(ARENA.x, TRACK_Y + 26, ARENA.z - ARENA_OUTER - 6)
+        camera.lookAt(ARENA.x, TRACK_Y, ARENA.z)
+      } else {
+        camera.position.set(ARENA.x, TRACK_Y + 18, HUB_Z0 + 4)
+        camera.lookAt(ARENA.x, TRACK_Y, LANE_START + 30)
+      }
     }
     runtime.snap = false
     return

@@ -1,3 +1,4 @@
+import { MOB_KINDS } from '@shared/balance'
 import { ANIMS, ITEM_IDS } from '@shared/protocol'
 
 import { pushFx, runtime } from '../game/runtime'
@@ -16,7 +17,6 @@ function makeRemote(eid) {
     eid,
     name: '',
     bot: false,
-    cape: 'none',
     sword: 'classic',
     snaps: [],
     x: 0,
@@ -91,16 +91,58 @@ const rosterCache = new Map()
 function dress(r, entry) {
   r.name = entry.name
   r.bot = entry.bot
-  r.cape = entry.cape
   r.sword = entry.sword
   /** Their Bloxity avatar as JSON `{ equipped, proportions }` ('' = base body). */
   r.lookKey = entry.look || ''
   r.team = entry.team ?? -1
   r.level = entry.level || 0
   r.vip = Boolean(entry.vip)
+  /** What they wear: slot -> armor item id (null in the lobby). */
+  r.armor = entry.armor || null
 }
 
-/** Names, capes and skins from the roster. */
+/**
+ * Mobs from a snapshot, `[id, kind, x, y, z, yaw, anim, hp %, ...]` (positions x100): each
+ * glides toward its latest spot (interpolateMobs); any missing from the list is gone.
+ */
+export function applyMobs(list) {
+  const now = performance.now()
+  for (let i = 0; i + 7 < list.length; i += 8) {
+    const id = list[i]
+    let mob = runtime.mobs.get(id)
+    const x = list[i + 2] / 100
+    const y = list[i + 3] / 100
+    const z = list[i + 4] / 100
+    if (!mob) {
+      mob = { id, kind: MOB_KINDS[list[i + 1]] || 'brute', x, y, z, yaw: list[i + 5] / 100, tx: x, ty: y, tz: z, tyaw: 0, anim: 0, hp: 1, hurtAt: 0, swingAt: 0, seenAt: 0, walkPhase: 0 }
+      runtime.mobs.set(id, mob)
+    }
+    mob.tx = x
+    mob.ty = y
+    mob.tz = z
+    mob.tyaw = list[i + 5] / 100
+    mob.anim = list[i + 6]
+    mob.hp = list[i + 7] / 100
+    mob.seenAt = now
+  }
+  for (const [id, mob] of runtime.mobs) if (mob.seenAt !== now) runtime.mobs.delete(id)
+}
+
+/** Moves every mob toward its latest spot (call once per frame). */
+export function interpolateMobs(dt) {
+  const k = 1 - Math.exp(-dt * 12)
+  for (const mob of runtime.mobs.values()) {
+    const dx = mob.tx - mob.x
+    const dz = mob.tz - mob.z
+    mob.x += dx * k
+    mob.y += (mob.ty - mob.y) * k
+    mob.z += dz * k
+    mob.yaw = lerpAngle(mob.yaw, mob.tyaw, k)
+    mob.walkPhase += Math.min(6, Math.hypot(dx, dz) * 60) * dt
+  }
+}
+
+/** Names and skins from the roster. */
 export function applyRoster(list) {
   rosterCache.clear()
   for (const entry of list) {

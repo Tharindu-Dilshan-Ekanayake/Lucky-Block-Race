@@ -6,7 +6,6 @@ import {
   DynamicDrawUsage,
   Float32BufferAttribute,
   Group,
-  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -22,16 +21,16 @@ import { bubbleFor } from '../bloxity/chat'
 import { quickBubble } from '../net/quickChat'
 import { getGame } from '../store/game'
 import { getQuality } from '../store/quality'
-import { capeUV, getCapeAtlas } from './art/capes'
 import { itemModel } from './art/items'
 import { avatarShown } from './avatar/state'
+import { HURT_MS, slash, slashAt, SWING_MS } from './avatar/avatarPose'
 import { runtime } from './runtime'
 
 /**
  * Every player and bot as a blocky figure: head, hair, eyes, body, arms and legs are
- * all instances of one box (one draw call for everyone), capes are instances of a
- * second box textured from the cape atlas (one more), and the item in each hand is a
- * shared model. Names float above as HTML labels.
+ * all instances of one box (one draw call for everyone), and the item in each hand is a
+ * shared model. Armor isn't drawn (only its protection counts). Names float above as
+ * HTML labels.
  */
 
 const MAX = 16
@@ -76,15 +75,6 @@ function shadedBox() {
 const partGeometry = shadedBox()
 const partMaterial = new MeshBasicMaterial({ vertexColors: true })
 
-/** The cape: a thin box whose big faces show this instance's cell of the cape atlas. */
-const capeGeometry = new BoxGeometry(1, 1, 1)
-const capeMaterial = new MeshBasicMaterial({ color: '#ffffff' })
-capeMaterial.onBeforeCompile = (shader) => {
-  shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute vec4 capeUv;')
-    .replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_MAP\nvMapUv = capeUv.xy + uv * capeUv.zw;\n#endif')
-}
-
 // Scratch objects, reused every frame.
 const tmp = new Object3D()
 const root = new Matrix4()
@@ -99,6 +89,8 @@ const HURT = new Color('#ff5050')
 const handMatrix = new Matrix4()
 const bodyPivot = new Matrix4()
 const headPivot = new Matrix4()
+const legPivotL = new Matrix4()
+const legPivotR = new Matrix4()
 
 /** Matrix for a box `w x h x d` hanging from `pivot` (top centre) rotated by (rx, 0, rz). */
 function limb(out, base, px, py, pz, rx, rz, w, h, d, ox = 0, oy = -h / 2, oz = 0) {
@@ -113,19 +105,12 @@ function limb(out, base, px, py, pz, rx, rz, w, h, d, ox = 0, oy = -h / 2, oz = 
 }
 
 export default function Characters() {
-  const { group, parts, capes, capeUvAttr, hands, labels } = useMemo(() => {
+  const { group, parts, hands, labels } = useMemo(() => {
     const g = new Group()
     const p = new InstancedMesh(partGeometry, partMaterial, MAX * PARTS)
     p.instanceMatrix.setUsage(DynamicDrawUsage)
     p.count = 0
     p.frustumCulled = false
-    const c = new InstancedMesh(capeGeometry, capeMaterial, MAX)
-    c.instanceMatrix.setUsage(DynamicDrawUsage)
-    c.count = 0
-    c.frustumCulled = false
-    const uv = new InstancedBufferAttribute(new Float32Array(MAX * 4), 4)
-    uv.setUsage(DynamicDrawUsage)
-    capeGeometry.setAttribute('capeUv', uv)
     const h = []
     for (let i = 0; i < MAX; i += 1) {
       const mesh = new Mesh(undefined, undefined)
@@ -135,13 +120,11 @@ export default function Characters() {
       h.push(mesh)
       g.add(mesh)
     }
-    g.add(p, c)
-    return { group: g, parts: p, capes: c, capeUvAttr: uv, hands: h, labels: [] }
+    g.add(p)
+    return { group: g, parts: p, hands: h, labels: [] }
   }, [])
 
   useEffect(() => {
-    capeMaterial.map = getCapeAtlas()
-    capeMaterial.needsUpdate = true
     // Name labels: plain divs over the canvas, moved every frame.
     const layer = document.getElementById('nameplates')
     if (layer) {
@@ -164,7 +147,6 @@ export default function Characters() {
     const now = performance.now()
     const q8 = getQuality()
     let n = 0
-    let ci = 0
     const list = drawList(q8.remoteDrawDistance, camera)
     for (let i = 0; i < list.length && i < MAX; i += 1) {
       const c = list[i]
@@ -177,22 +159,27 @@ export default function Characters() {
       }
       const look = lookFor(c.name)
       const hurt = now - c.hurtAt < 280
+      const hurtW = Math.max(0, 1 - (now - (c.hurtAt || 0)) / HURT_MS)
+      const walk = Math.min(1, c.speed / 4)
+      const phase = c.walkPhase
+      const air = c.anim === 4
+      const sneak = c.anim === 3
+      // Standing still: breathing and a slight sway; walking: a bounce in each step.
+      const still = air ? 0 : Math.max(0, 1 - walk * 3)
+      const breathe = Math.sin(now * 0.0017 + (c.eid || 0)) * 0.035 * (0.4 + still * 0.6)
+      const bob = air ? 0 : walk * ((1 - Math.abs(Math.sin(phase))) * (0.05 + (c.anim === 2 ? 0.03 : 0)) - 0.02)
       // Root: feet at (x, y, z), facing yaw.
-      tmp.position.set(c.x, c.y, c.z)
+      tmp.position.set(c.x, c.y + bob, c.z)
       tmp.rotation.set(0, c.yaw, 0)
       tmp.scale.set(1, 1, 1)
       tmp.updateMatrix()
       root.copy(tmp.matrix)
 
-      const walk = Math.min(1, c.speed / 4)
-      const phase = c.walkPhase
-      const air = c.anim === 4
-      const sneak = c.anim === 3
       const legSwing = air ? 0.35 : Math.sin(phase) * 0.75 * walk
       const armSwing = air ? -0.4 : -Math.sin(phase) * 0.6 * walk
-      const swingT = (now - c.swingAt) / 280
-      const swing = swingT >= 0 && swingT < 1 ? Math.sin(swingT * Math.PI) : 0
-      const lean = sneak ? 0.45 : 0
+      // A slash: arm up and back, down hard, back again (the avatars' curve, avatarPose.js).
+      const swingT = (now - c.swingAt) / SWING_MS
+      const lean = (sneak ? 0.45 : c.anim === 2 ? 0.2 : 0) - hurtW * 0.3 + breathe * 0.5
       const drop = sneak ? -0.12 : 0
       const put = (color, matrix) => {
         parts.setMatrixAt(n, matrix)
@@ -203,9 +190,9 @@ export default function Characters() {
       }
 
       // Legs from the hips.
-      limb(m4, root, -0.125, 0.72, sneak ? 0.12 : 0, legSwing, 0, 0.25, 0.72, 0.25)
+      legPivotL.copy(limb(m4, root, -0.125, 0.72, sneak ? 0.12 : 0, legSwing, 0, 0.25, 0.72, 0.25))
       put(look.pants, m4)
-      limb(m4, root, 0.125, 0.72, sneak ? 0.12 : 0, -legSwing, 0, 0.25, 0.72, 0.25)
+      legPivotR.copy(limb(m4, root, 0.125, 0.72, sneak ? 0.12 : 0, -legSwing, 0, 0.25, 0.72, 0.25))
       put(look.pants, m4)
       // Body, leaning forward when sneaking.
       bodyPivot.copy(limb(m4, root, 0, 0.72 + drop, 0, -lean, 0, 0.5, 0.64, 0.26, 0, 0.32, 0))
@@ -214,11 +201,13 @@ export default function Characters() {
       // Arms from the shoulders (the right one swings when hitting or holding out an item).
       // Positive rotation about x swings a hanging limb forward (toward -z).
       const holdOut = c.held !== 'fist' ? 0.35 : 0
-      const rArm = swing * 1.7 + holdOut + armSwing * (c.held !== 'fist' ? 0.4 : 1)
-      limb(m4, bodyM, 0.37, 0.62, 0, rArm, 0.05, 0.22, 0.64, 0.22)
+      const rRest = holdOut + armSwing * (c.held !== 'fist' ? 0.4 : 1) - breathe
+      slashAt(swingT >= 0 && swingT < 1 ? swingT : -1, -rRest)
+      const rArm = slash.weight ? -slash.arm : rRest
+      limb(m4, bodyM, 0.37, 0.62, 0, rArm, 0.05 + hurtW * 0.35 - slash.across * 0.5, 0.22, 0.64, 0.22)
       handMatrix.copy(pivot)
       put(look.shirt, m4)
-      limb(m4, bodyM, -0.37, 0.62, 0, -armSwing, -0.05, 0.22, 0.64, 0.22)
+      limb(m4, bodyM, -0.37, 0.62, 0, -armSwing + breathe, -0.05 - still * 0.03 - hurtW * 0.35, 0.22, 0.64, 0.22)
       put(look.shirt, m4)
       // Head, looking up and down with the camera.
       headPivot.copy(limb(m4, bodyM, 0, 0.64, 0, c.pitch * 0.8 + lean, 0, 0.46, 0.46, 0.46, 0, 0.23, 0))
@@ -235,16 +224,6 @@ export default function Characters() {
         local.compose(v.set(ex, 0.24, -0.232), q.identity(), s.set(0.075, 0.075, 0.02))
         m4.multiplyMatrices(headPivot, local)
         put(EYE, m4)
-      }
-
-      // Cape from the shoulders, lifting with speed.
-      if (c.cape && c.cape !== 'none') {
-        const lift = 0.12 + Math.min(1.0, c.speed * 0.13) + (air ? 0.3 : 0) + Math.sin(now / 300 + c.eid) * 0.04
-        limb(m4, bodyM, 0, 0.62, 0.15, -lift, 0, 0.46, 0.74, 0.035)
-        capes.setMatrixAt(ci, m4)
-        const uv = capeUV(c.cape)
-        capeUvAttr.setXYZW(ci, uv[0], uv[1], uv[2], uv[3])
-        ci += 1
       }
 
       // The item in the right hand.
@@ -283,11 +262,8 @@ export default function Characters() {
       }
     }
     parts.count = n
-    capes.count = ci
     parts.instanceMatrix.needsUpdate = true
     if (parts.instanceColor) parts.instanceColor.needsUpdate = true
-    capes.instanceMatrix.needsUpdate = true
-    capeUvAttr.needsUpdate = true
   })
 
   return <primitive object={group} />
@@ -295,7 +271,7 @@ export default function Characters() {
 
 /** Who to draw this frame: everyone near enough, plus you in third person. */
 const list = []
-const selfEntry = { eid: -1, name: '', x: 0, y: 0, z: 0, yaw: 0, pitch: 0, anim: 0, held: 'fist', speed: 0, walkPhase: 0, swingAt: 0, hurtAt: 0, cape: 'none', sword: 'classic', self: true }
+const selfEntry = { eid: -1, name: '', x: 0, y: 0, z: 0, yaw: 0, pitch: 0, anim: 0, held: 'fist', speed: 0, walkPhase: 0, swingAt: 0, hurtAt: 0, sword: 'classic', self: true }
 function drawList(maxDist, camera) {
   list.length = 0
   for (const r of runtime.remotes.values()) {
@@ -318,7 +294,7 @@ function drawList(maxDist, camera) {
     e.speed = p.speed
     e.walkPhase = p.walkPhase
     e.swingAt = runtime.swingAt
-    e.cape = game.profile.cape
+    e.hurtAt = runtime.hurtAt
     e.sword = game.profile.sword
     list.push(selfEntry)
   }

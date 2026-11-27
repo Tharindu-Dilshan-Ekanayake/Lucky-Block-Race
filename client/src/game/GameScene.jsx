@@ -10,13 +10,18 @@ import { RENDER_SCALES, useQuality } from '../store/quality'
 import ErrorBoundary from '../ui/ErrorBoundary'
 import { warmItemModels } from './art/items'
 import Characters from './Characters'
-import { BlockOutline, Liquid, Motes, Sky } from './Environment'
+import { BlockOutline, Liquid, Motes, Sky, ZoneWall } from './Environment'
+import Mobs from './Mobs'
 import Player from './Player'
 import PerfGuard from './PerfGuard'
 import PerfProbe from './PerfProbe'
 import ViewModel from './ViewModel'
 import Terrain from './voxel/Terrain'
+import { equippedKey, selfDressed } from './avatar/state'
 import { enterLobby, worldState } from './world'
+
+/** Longest the loading screen waits for your avatar after the world is drawn. */
+const AVATAR_WAIT_MS = 3500
 
 // r3f-perf: dev-only overlay (?perf in the URL); the DEV check drops it from builds.
 const DevPerf = import.meta.env.DEV ? lazy(() => import('r3f-perf').then((m) => ({ default: m.Perf }))) : null
@@ -26,7 +31,11 @@ const showDevPerf = import.meta.env.DEV && new URLSearchParams(window.location.s
 // screen, so neither delays time-to-playable.
 const Effects = lazy(() => import('./Effects'))
 // Bloxity avatars (and the glTF / OBJ loaders they need): after the first frame too.
-const Avatars = lazy(() => import('./avatar/Avatars'))
+// Fetched at once (not when first rendered): your avatar's code and body model download
+// alongside the rest of the game, so it's on by the time the loading screen goes.
+const loadAvatars = () => import('./avatar/Avatars')
+const Avatars = lazy(loadAvatars)
+loadAvatars()
 const LobbyProps = lazy(() => import('./LobbyProps'))
 
 /** Fires `onFirstFrame` after the renderer has actually drawn once. */
@@ -78,8 +87,28 @@ export function GameScene({ onReady }) {
     if (!worldState.world) enterLobby()
   }, [game])
 
+  // The game shows once the world is drawn AND your own avatar is on (wearing what your
+  // account has on, once the sign-in has answered) - or after AVATAR_WAIT_MS at most, so
+  // a slow avatar server never keeps anyone out.
+  const [avatarReady, setAvatarReady] = useState(false)
   useEffect(() => {
-    if (!firstFrame || readySent.current) return
+    if (!firstFrame) return undefined
+    game.loadingStep('Dressing your avatar…')
+    const started = performance.now()
+    const id = setInterval(() => {
+      const b = useBloxityStore.getState()
+      const signInAnswered = b.status === 'ready' || b.status === 'error'
+      const dressed = selfDressed.key !== undefined && selfDressed.key === equippedKey(b.equipped)
+      if ((signInAnswered && dressed) || performance.now() - started > AVATAR_WAIT_MS) {
+        clearInterval(id)
+        setAvatarReady(true)
+      }
+    }, 100)
+    return () => clearInterval(id)
+  }, [firstFrame, game])
+
+  useEffect(() => {
+    if (!firstFrame || !avatarReady || readySent.current) return
     readySent.current = true
     performance.mark('pp:ready')
     game.loadingEnd()
@@ -89,7 +118,7 @@ export function GameScene({ onReady }) {
     const idle = (fn, ms) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: ms }) : setTimeout(fn, 200))
     idle(prepareAudio, 1500)
     idle(warmItemModels, 3000)
-  }, [firstFrame, game, onReady])
+  }, [firstFrame, avatarReady, game, onReady])
 
   const handleCreated = useCallback(({ gl, scene }) => {
     performance.mark('pp:gl-created')
@@ -150,21 +179,22 @@ export function GameScene({ onReady }) {
         <Sky />
         <Terrain />
         <Liquid />
+        <ZoneWall />
         <Motes />
         <Characters />
+        <Mobs />
         <BlockOutline />
         {firstFrame && (
           <Suspense fallback={null}>
             {zone === 'lobby' ? <LobbyProps /> : <Effects />}
           </Suspense>
         )}
-        {firstFrame && (
-          <ErrorBoundary>
-            <Suspense fallback={null}>
-              <Avatars />
-            </Suspense>
-          </ErrorBoundary>
-        )}
+        {/* From the start, so your own avatar loads while the loading screen is up. */}
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <Avatars />
+          </Suspense>
+        </ErrorBoundary>
         <ViewModel />
         <FirstFrameSignal onFirstFrame={handleFirstFrame} />
         <PerfProbe />

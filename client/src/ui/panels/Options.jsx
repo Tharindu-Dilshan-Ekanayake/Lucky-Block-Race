@@ -102,7 +102,7 @@ export function SettingsPanel() {
         </Button>,
       )}
       <div className="txt-o" style={{ fontSize: u(14), color: '#bdb3e0', marginTop: u(8) }}>
-        Keys: WASD move · Space jump · Shift sneak · Ctrl / double-tap W sprint · 1-9 or wheel pick a slot · V camera · E open a case
+        Keys: WASD move · Space jump · Shift / double-tap W sprint · C crouch · 1-9 or wheel pick a slot · V camera · E bag (in a round) / open a case
       </div>
     </div>
   )

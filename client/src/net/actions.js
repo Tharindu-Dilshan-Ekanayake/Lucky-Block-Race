@@ -24,13 +24,14 @@ export const actions = {
   tutorialDone: () => send('tutorialDone'),
   vote: (mode) => send('vote', { mode }),
   quickChat: (i) => send('qc', { i }),
-  voteMap: (map) => send('voteMap', { map }),
   voteBots: (level) => send('voteBots', { level }),
   afk: (on) => send('afk', { on }),
   spectate: () => send('spectate'),
   joinRound: () => send('joinRound'),
   toLobby: () => send('lobby'),
   select: (slot) => send('sel', { slot }),
+  /** Moves a stack between slots: 0-8 the hotbar, 9-35 the bag. */
+  invMove: (from, to) => send('invMove', { from, to }),
   /** A rewarded ad Boxity says was watched; the server verifies the token. */
   adReward: (placement, rewardToken) => send('adReward', { placement, rewardToken }),
   /** Asks the server to apply any Gems purchases Boxity has confirmed. */

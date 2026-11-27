@@ -718,7 +718,7 @@ export function placeHand(rig, hand) {
 const _anchorP = new Vector3()
 /**
  * Moves `object` (a child of one of the avatar's ancestors) to bone `name`'s current
- * position, keeping its own rotation - for the cape, which hangs from the shoulders.
+ * position, keeping its own rotation.
  * Returns false when the rig has no such bone.
  */
 export function placeAtBone(rig, name, object) {

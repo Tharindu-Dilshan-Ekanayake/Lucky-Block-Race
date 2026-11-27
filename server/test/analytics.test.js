@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { summarize } from '../../shared/analytics.js'
-import { ROUND } from '../../shared/balance.js'
+import { BATTLE, RACE } from '../../shared/balance.js'
 import { GameHost } from '../../shared/host.js'
 import { mulberry32 } from '../../shared/rng.js'
 import { closeStorage, openStorage, recentEvents, recordEvent } from '../src/db.js'
@@ -49,7 +49,7 @@ test('a round reports how it went, anonymously, and the summary reads it', () =>
   assert.equal(s.sessions.quitWhere['match/fight'], 1)
   assert.equal(s.tutorial.reachedStep[1], 1)
   assert.ok(s.deaths.total >= 1)
-  assert.ok(s.rounds.avgLengthS <= ROUND.fightMs / 1000)
+  assert.ok(s.rounds.avgLengthS <= (RACE.ms + BATTLE.cagesMs + BATTLE.ms) / 1000)
 })
 
 test('events are stored and read back', async () => {

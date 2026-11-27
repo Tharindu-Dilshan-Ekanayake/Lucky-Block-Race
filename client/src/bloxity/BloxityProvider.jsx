@@ -6,6 +6,7 @@ import { installIntegration, setupOnce } from './integration'
 import { getSDK, safeCall, toUnsubscribe, waitForSDK } from './sdk'
 import { onAccountChanged } from './services'
 import { DEFAULT_PROPORTIONS, useBloxityStore } from './store'
+import { preloadAvatar } from './avatarPreload'
 
 /**
  * `Legion.SDK.init()` must happen exactly once per page, but React 19 StrictMode
@@ -81,6 +82,11 @@ export function BloxityProvider({ gameSlug, children }) {
   const proportions = useBloxityStore((s) => s.proportions)
 
   const sdkRef = useRef(null)
+
+  // Your skin starts downloading the moment the sign-in says what you're wearing.
+  useEffect(() => {
+    preloadAvatar(equipped)
+  }, [equipped])
 
   useEffect(() => {
     if (slug === 'MY_GAME_SLUG') {

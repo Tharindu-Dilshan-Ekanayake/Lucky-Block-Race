@@ -1,7 +1,5 @@
-import '@fontsource/fredoka/latin-500.css'
-import '@fontsource/fredoka/latin-600.css'
-import '@fontsource/fredoka/latin-700.css'
-import '@fontsource/silkscreen/latin-700.css'
+import '@fontsource/pixelify-sans/latin-500.css'
+import '@fontsource/pixelify-sans/latin-700.css'
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -10,6 +8,7 @@ import App from './App.jsx'
 import { installAudioUnlock, sfx } from './audio/sfx'
 import BloxityProvider from './bloxity/BloxityProvider.jsx'
 import FpsMeter from './bloxity/FpsMeter.jsx'
+import { preloadAvatar } from './bloxity/avatarPreload'
 import { GAME_SLUG } from './bloxity/identity'
 import { installDebugHooks } from './debug'
 import './index.css'
@@ -17,6 +16,8 @@ import './index.css'
 // Start-up milestones (pp:*) show up in DevTools' Performance panel and are read by
 // the automated load test.
 performance.mark('pp:main')
+// Your avatar's base body and default skin: fetched right away, alongside the game's code.
+preloadAvatar()
 installDebugHooks()
 installAudioUnlock()
 // Every button clicks, and ticks softly under the mouse.
@@ -30,8 +31,8 @@ window.addEventListener('pointerover', (e) => {
   hovered = btn
 })
 // Canvas text (labels, the leaderboard) uses the pixel font: start loading it now.
-document.fonts?.load("700 20px 'Silkscreen'").catch(() => {})
-document.fonts?.load("600 20px 'Fredoka'").catch(() => {})
+document.fonts?.load("700 20px 'Pixelify Sans'").catch(() => {})
+document.fonts?.load("500 20px 'Pixelify Sans'").catch(() => {})
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

@@ -12,8 +12,7 @@
   },
   "dependencies": {
     "@colyseus/sdk": "^0.18.5",
-    "@fontsource/fredoka": "^5.3.0",
-    "@fontsource/silkscreen": "^5.3.0",
+    "@fontsource/pixelify-sans": "^5.3.0",
     "@react-three/fiber": "^9.7.0",
     "react": "~19.2.0",
     "react-dom": "~19.2.0",

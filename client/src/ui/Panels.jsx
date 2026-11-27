@@ -4,11 +4,13 @@ import { Button, Fancy } from './kit'
 import { BackpackPanel, CaseOpening, CasesPanel } from './panels/Cosmetics'
 import { DailyPanel, LeaderboardsPanel, QuestsPanel, ShopPanel } from './panels/Progress'
 import { SettingsPanel } from './panels/Options'
+import { ModesPanel } from './hud/Lobby'
+import { BagPanel } from './panels/Bag'
 import { t } from './i18n'
 
 /**
- * The lobby's panels (cases, backpack, shop, daily reward, leaderboards, settings) and
- * the case-opening reel. Their own chunk: loaded after the game is on screen.
+ * The lobby's panels (cases, backpack, shop, daily reward, leaderboards, settings, the
+ * mode picker) and the case-opening reel. Their own chunk: loaded after the game is on screen.
  */
 export default function Panels() {
   const panel = useGame((s) => s.panel)
@@ -23,8 +25,8 @@ export default function Panels() {
 
 function PanelBody({ panel }) {
   const close = useGame((s) => s.closePanel)
-  const titles = { cases: 'CASES', backpack: 'BACKPACK', shop: 'SHOP', daily: 'DAILY REWARD', quests: 'LEVEL & QUESTS', leaderboards: 'TOP PLAYERS', settings: 'SETTINGS' }
-  const Body = { cases: CasesPanel, backpack: BackpackPanel, shop: ShopPanel, daily: DailyPanel, quests: QuestsPanel, leaderboards: LeaderboardsPanel, settings: SettingsPanel }[panel]
+  const titles = { cases: 'CASES', backpack: 'BACKPACK', shop: 'SHOP', daily: 'DAILY REWARD', quests: 'LEVEL & QUESTS', leaderboards: 'TOP PLAYERS', settings: 'SETTINGS', modes: 'CHOOSE YOUR MODE', bag: 'BAG' }
+  const Body = { cases: CasesPanel, backpack: BackpackPanel, shop: ShopPanel, daily: DailyPanel, quests: QuestsPanel, leaderboards: LeaderboardsPanel, settings: SettingsPanel, modes: ModesPanel, bag: BagPanel }[panel]
   if (!Body) return null
   return (
     <div className="panel-wrap absolute inset-0 z-30 flex items-center justify-center bg-black/45" onPointerDown={(e) => e.target === e.currentTarget && close()}>

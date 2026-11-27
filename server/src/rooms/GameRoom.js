@@ -24,7 +24,7 @@ const POD = process.env.POD_NAME || `local-${process.pid}`
 const GEMS_CHECK_MS = 2000
 
 /** Round messages the host handles; everything else is a lobby/profile action. */
-const HOST_MESSAGES = new Set(['tut', 'pos', 'sel', 'dig', 'break', 'place', 'attack', 'use', 'swing', 'vote', 'afk', 'spectate', 'lobby', 'look', 'qc', 'voteMap', 'voteBots', 'joinRound'])
+const HOST_MESSAGES = new Set(['tut', 'pos', 'sel', 'dig', 'break', 'place', 'attack', 'use', 'swing', 'vote', 'afk', 'spectate', 'lobby', 'look', 'qc', 'voteMap', 'voteBots', 'joinRound', 'invMove'])
 /** Profile actions the session handles. */
 const SESSION_MESSAGES = new Set(['openCase', 'equip', 'claimDaily', 'welcomeGift', 'tutorialDone'])
 

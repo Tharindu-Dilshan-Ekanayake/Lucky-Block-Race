@@ -38,7 +38,7 @@ export class PlayerSession {
   }
 
   look() {
-    return { cape: this.profile.cape, sword: this.profile.sword, level: this.profile.level, vip: Boolean(this.profile.passes.vip) }
+    return { sword: this.profile.sword, level: this.profile.level, vip: Boolean(this.profile.passes.vip) }
   }
 
   /** Lobby actions from the client. Unknown types are ignored. */
@@ -73,7 +73,7 @@ export class PlayerSession {
       case 'welcomeGift': {
         if (p.welcomeGift) return
         p.welcomeGift = true
-        const result = openCase(p, 'cape', this.rand, true)
+        const result = openCase(p, 'sword', this.rand, true)
         this.emit('caseResult', { ...result, gift: true })
         this.sendProfile()
         return

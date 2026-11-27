@@ -19,15 +19,17 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { CASES } from '@shared/balance'
 
 import { useGame } from '../store/game'
+import { itemModel } from './art/items'
 import { lobbyLayout } from './world'
 
 /**
- * The lobby's set dressing: a toy-chest case floating over each case pedestal with its
- * name and price, the game's title over the spawn, and the leaderboard on the back
- * wall. Mounted only while you're in the lobby.
+ * The lobby's set dressing: a toy-chest case floating over each case stall with its
+ * name and price, the diamond shop's best items turning over the runway's pedestals, the
+ * game's title over the start line, and the leaderboard wall. Mounted only while you're
+ * in the lobby.
  */
 
-export const FONT = "'Silkscreen', system-ui, sans-serif"
+export const FONT = "'Pixelify Sans', system-ui, sans-serif"
 
 function box(w, h, d, x, y, z, color) {
   const geo = new BoxGeometry(w, h, d)
@@ -93,8 +95,8 @@ function stationLabel(caseId) {
 
 function titleLabel() {
   return textCanvas(512, 160, (ctx, w) => {
-    outlined(ctx, 'LUCKY', w / 2, 52, 64, '#ffd23b')
-    outlined(ctx, 'SKY BRAWL', w / 2, 116, 56, '#7fdcff')
+    outlined(ctx, 'LUCKY BLOCK', w / 2, 52, 60, '#ffd23b')
+    outlined(ctx, 'RACE', w / 2, 116, 64, '#7fdcff')
   })
 }
 
@@ -149,11 +151,21 @@ export default function LobbyProps() {
       label.position.set(st.x, st.y + 5.8, st.z)
       group.add(label)
     }
+    // The diamond shop's best, turning slowly over the runway's pedestals.
+    const showcase = ['blaze_sword', 'lucky_set', 'diamond_sword', 'bow']
+    const items = (layout.pedestals || []).map((p, i) => {
+      const model = itemModel(showcase[i % showcase.length])
+      const mesh = new Mesh(model.geometry, model.material)
+      mesh.scale.setScalar(model.block ? 0.8 : 1.5)
+      mesh.position.set(p.x, p.y, p.z)
+      group.add(mesh)
+      return { mesh, baseY: p.y }
+    })
     const titleTex = titleLabel()
     textures.push(titleTex)
     const title = new Sprite(new SpriteMaterial({ map: titleTex, transparent: true, depthWrite: false }))
-    title.scale.set(9, 2.8, 1)
-    title.position.set(layout.center.x + 0.5, 29.5, layout.center.z + 0.5)
+    title.scale.set(12, 3.75, 1)
+    title.position.set(layout.title.x, layout.title.y, layout.title.z)
     group.add(title)
 
     const boardCanvas = document.createElement('canvas')
@@ -166,8 +178,9 @@ export default function LobbyProps() {
     textures.push(boardTex)
     const board = new Mesh(new PlaneGeometry(layout.board.w, layout.board.h), new MeshBasicMaterial({ map: boardTex }))
     board.position.set(layout.board.x, layout.board.y, layout.board.z)
+    board.rotation.y = layout.board.ry || 0
     group.add(board)
-    return { group, cases, textures, boardCanvas, boardTex, board, caseMat, title, titleY: title.position.y }
+    return { group, cases, items, textures, boardCanvas, boardTex, board, caseMat, title, titleY: title.position.y }
   }, [layout])
 
   useEffect(() => {
@@ -198,10 +211,14 @@ export default function LobbyProps() {
       c.mesh.rotation.y = t * 0.8 + i
       c.mesh.position.y = c.baseY + Math.sin(t * 2 + i) * 0.15
     })
+    scene.items.forEach((c, i) => {
+      c.mesh.rotation.y = t * 1.2 + i
+      c.mesh.position.y = c.baseY + Math.sin(t * 1.8 + i) * 0.12
+    })
     // The title floats and gently breathes.
     scene.title.position.y = scene.titleY + Math.sin(t * 1.3) * 0.35
     const breathe = 1 + Math.sin(t * 2.6) * 0.025
-    scene.title.scale.set(9 * breathe, 2.8 * breathe, 1)
+    scene.title.scale.set(12 * breathe, 3.75 * breathe, 1)
   })
 
   return <primitive object={scene.group} />

@@ -36,7 +36,7 @@ export default function ClickToPlay() {
       <div className="mc-panel txt-o" style={{ padding: `${u(8)} ${u(18)}`, fontSize: u(20), opacity: 0.92 }}>
         {zone === 'match' ? t('CLICK TO PLAY') : t('CLICK TO LOOK AROUND')}
         <div style={{ fontSize: u(14), color: '#cfc6ee', marginTop: u(4) }}>
-          WASD move · Space jump · Shift sneak · {zone === 'match' ? 'L-click break/hit · R-click place/use' : 'E open cases · Esc menu'}
+          WASD move · Space jump · Shift sprint · C crouch · {zone === 'match' ? 'L-click break/hit · R-click place/use · E bag' : 'E open cases · Esc menu'}
         </div>
       </div>
     </div>

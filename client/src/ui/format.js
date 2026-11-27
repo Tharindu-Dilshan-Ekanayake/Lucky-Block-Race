@@ -51,6 +51,34 @@ export const formatCash = (n) => {
 
 const heartCache = {}
 /** Pixel heart image: 'full' | 'half' | 'empty'. */
+const armorCache = {}
+/** A little chestplate for the armor bar: 'full' | 'half' | 'empty' (2 points, 1 point, none). */
+export function armorUrl(kind) {
+  if (armorCache[kind]) return armorCache[kind]
+  const rows = ['xx...xx', 'xxx.xxx', 'xxxxxxx', '.xxxxx.', '.xxxxx.', '.xxxxx.']
+  const canvas = document.createElement('canvas')
+  canvas.width = 9
+  canvas.height = 8
+  const ctx = canvas.getContext('2d')
+  rows.forEach((row, y) =>
+    [...row].forEach((ch, x) => {
+      if (ch !== 'x') return
+      ctx.fillStyle = '#14101e'
+      ctx.fillRect(x, y, 3, 3)
+    }),
+  )
+  rows.forEach((row, y) =>
+    [...row].forEach((ch, x) => {
+      if (ch !== 'x') return
+      const filled = kind === 'full' || (kind === 'half' && x < 4)
+      ctx.fillStyle = filled ? (y === 0 || x === 1 ? '#ffffff' : y >= 4 ? '#9aa1aa' : '#d5d9de') : '#3b3348'
+      ctx.fillRect(x + 1, y + 1, 1, 1)
+    }),
+  )
+  armorCache[kind] = canvas.toDataURL()
+  return armorCache[kind]
+}
+
 export function heartUrl(kind) {
   if (heartCache[kind]) return heartCache[kind]
   const rows = ['.xx.xx.', 'xxxxxxx', 'xxxxxxx', '.xxxxx.', '..xxx..', '...x...']

@@ -137,7 +137,7 @@ export default function Terrain() {
       version = worldState.version
       if (worker) {
         const data = world.data.slice()
-        worker.postMessage({ world: { version, sx: world.sx, sy: world.sy, sz: world.sz, data } }, [data.buffer])
+        worker.postMessage({ world: { version, sx: world.sx, sy: world.sy, sz: world.sz, data, groundY: world.groundY } }, [data.buffer])
       }
       const nx = Math.ceil(world.sx / CHUNK)
       const nz = Math.ceil(world.sz / CHUNK)

@@ -1,22 +1,18 @@
-import { LAVA } from '@shared/balance'
-import { CENTER } from '@shared/maps'
+import { isLucky } from '@shared/voxel'
 
 import { setAmbience, setMusicMood, sfx } from '../audio/sfx'
 import { actions, send } from '../net/actions'
 import { getGame } from '../store/game'
 import { runtime } from './runtime'
-import { lobbyLayout } from './world'
-import { t } from '../ui/i18n'
+import { lobbyLayout, worldState } from './world'
 
 /**
  * The only bridge from per-frame state to the UI: ten times a second, copies the slow
  * things the HUD shows out of `runtime` into the store - the station in reach, who you
- * are spectating, tutorial steps - and plays the lava warning. Never from a frame loop.
+ * are spectating, tutorial steps - and sets the music and ambience. Never from a frame loop.
  */
 export function startGameTicker() {
-  let lavaWarned = false
-  let surgeWarned = false
-  let lavaLessonAt = 0
+  let edgeLessonAt = 0
   let tutorialSent = false
   let tutorialReported = 0
   let lastCount = -1
@@ -39,11 +35,19 @@ export function startGameTicker() {
       game.setSpectating(r ? r.name || 'Player' : null)
     } else game.setSpectating(null)
 
-    // Tutorial: made it to the middle island; then a hit; then the lava lesson.
-    if (game.tutorial === 2 && runtime.zone === 'match' && Math.hypot(b.x - CENTER.x, b.z - CENTER.z) < 11) game.setTutorial(3)
+    // The race: lucky blocks still standing in your lane.
+    const lane = game.me.lane
+    if (runtime.zone === 'match' && game.phase.stage === 'race' && lane >= 0 && worldState.gen) {
+      let left = 0
+      for (const l of worldState.gen.lucky) if (l.lane === lane && isLucky(worldState.world.get(l.x, l.y, l.z))) left += 1
+      game.setLuckyLeft(left)
+    } else game.setLuckyLeft(null)
+
+    // Tutorial: through the finish; then a hit; then a few seconds on the edge lesson.
+    if (game.tutorial === 2 && runtime.zone === 'match' && (game.me.finished > 0 || (game.phase.stage && game.phase.stage !== 'race'))) game.setTutorial(3)
     if (game.tutorial === 4) {
-      lavaLessonAt ||= performance.now()
-      if (performance.now() - lavaLessonAt > 9000 || (runtime.zone === 'match' && b.y > runtime.lava.y + 12 && runtime.lava.y > 6.3)) game.setTutorial(5)
+      edgeLessonAt ||= performance.now()
+      if (performance.now() - edgeLessonAt > 9000) game.setTutorial(5)
     }
     // Analytics: how far through the tutorial people get.
     if (game.tutorial > tutorialReported && !game.profile.tutorial) {
@@ -55,33 +59,13 @@ export function startGameTicker() {
       actions.tutorialDone()
     }
 
-    // The lava starts to climb: one rumble per round.
     const phase = game.phase
-    if (phase.phase === 'fight' && runtime.zone === 'match') {
-      if (!lavaWarned && runtime.lava.y > 6.3) {
-        lavaWarned = true
-        sfx.lavaWarn()
-      }
-      // The surge: from here the lava floods the islands.
-      if (!surgeWarned && runtime.lava.y > LAVA.surgeY + 0.2) {
-        surgeWarned = true
-        sfx.lavaWarn()
-        game.showToast(t('The lava is surging - get high or get to the middle!'), 'error')
-      }
-    } else {
-      lavaWarned = false
-      surgeWarned = false
-    }
-
     // Music and ambience follow where you are and how tight the round is.
     const inRound = runtime.zone !== 'lobby'
-    const tense = inRound && phase.phase === 'fight' && (runtime.lava.y > 6.3 || (phase.teamSize > 1 ? phase.teamsLeft : phase.alive) <= 2)
+    const tense = inRound && phase.phase === 'fight' && (phase.teamSize > 1 ? phase.teamsLeft : phase.alive) <= 2
     setMusicMood(!inRound ? 'lobby' : tense ? 'tense' : 'match')
-    if (!inRound) setAmbience('wind', 0.8)
-    else {
-      const above = b.y - runtime.lava.y
-      setAmbience('lava', runtime.zone === 'spec' ? 0.35 : Math.max(0.12, 1 - above / 26))
-    }
+    // Wind high up in the open, in the lobby and out on the course alike.
+    setAmbience('wind', 0.8)
 
     // Countdown beeps: the last three seconds in the cages.
     const count = phase.phase === 'cages' && inRound ? Math.ceil((phase.endsAt - performance.now()) / 1000) : -1

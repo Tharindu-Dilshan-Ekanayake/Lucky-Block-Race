@@ -92,7 +92,7 @@ export default function Player() {
       }
       const sneak = !frozen && (input.sneak || input.sneakToggle)
       // Holding blocks in a round: you never walk off an edge by accident (jumping
-      // still can) - so bridging doesn't need Shift.
+      // still can) - so bridging doesn't need C.
       const heldKind = ITEMS[heldId()]?.kind
       const guard = runtime.zone === 'match' && (heldKind === 'block' || heldKind === 'tnt') && !input.jump
       const sprint = !frozen && !sneak && fwd > 0.5 && (wantsSprint() || Math.hypot(input.joyX, input.joyY) > 0.95)
@@ -191,13 +191,13 @@ function act(st, world, now, dt, b, eyeY, dx, dy, dz) {
 
   // --- Left button: hit, or break.
   if (input.attack && fight) {
-    if (target.kind === 'ent') {
+    if (target.kind === 'ent' || target.kind === 'mob') {
       dig.progress = 0
       if (now - runtime.attackAt >= ATTACK_COOLDOWN_MS) {
         runtime.attackAt = now
         runtime.swingAt = now
         sfx.swing()
-        send('attack', { eid: target.eid })
+        send('attack', target.kind === 'mob' ? { mob: target.mobId } : { eid: target.eid })
       }
     } else if (target.kind === 'block' && now > st.digCooldownUntil) {
       const def = BLOCKS[target.id]
@@ -239,7 +239,7 @@ function act(st, world, now, dt, b, eyeY, dx, dy, dz) {
     }
     if (now - st.swingSentAt > SWING_SEND_MS && now - runtime.swingAt < 50) {
       st.swingSentAt = now
-      if (target.kind !== 'ent') send('swing')
+      if (target.kind !== 'ent' && target.kind !== 'mob') send('swing')
     }
   } else {
     dig.progress = 0

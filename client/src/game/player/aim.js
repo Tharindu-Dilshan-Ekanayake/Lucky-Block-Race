@@ -1,6 +1,7 @@
-import { ITEMS, MELEE_REACH, REACH } from '@shared/balance'
+import { ITEMS, MELEE_REACH, MOBS, REACH } from '@shared/balance'
+import { sameLane } from '@shared/maps'
 import { cellOverlapsBody, PLAYER } from '@shared/physics'
-import { B, BLOCKS, raycastVoxels, rayBox } from '@shared/voxel'
+import { B, BLOCKS, raycastVoxels, rayBox, stopsAim } from '@shared/voxel'
 
 import { runtime } from '../runtime'
 
@@ -13,9 +14,10 @@ export function heldId() {
 }
 
 export function aim(world, ex, ey, ez, dx, dy, dz, target) {
-  const hit = raycastVoxels(world, ex, ey, ez, dx, dy, dz, REACH, (id) => id !== B.AIR)
+  const hit = raycastVoxels(world, ex, ey, ez, dx, dy, dz, REACH, stopsAim)
   let best = hit ? hit.dist : Infinity
-  if (hit) {
+  // The invisible wall between lanes stops your reach without being a target itself.
+  if (hit && hit.id !== B.BARRIER) {
     target.kind = 'block'
     target.x = hit.x
     target.y = hit.y
@@ -29,11 +31,24 @@ export function aim(world, ex, ey, ez, dx, dy, dz, target) {
   for (const r of runtime.remotes.values()) {
     // Teammates aren't targets: your swing goes through to the block behind them.
     if (runtime.teamSize > 1 && r.team === runtime.myTeam) continue
+    if (!sameLane(ex, ez, r.x, r.z)) continue
     const t = rayBox(ex, ey, ez, dx, dy, dz, r.x - 0.35, r.y, r.z - 0.35, r.x + 0.35, r.y + PLAYER.height, r.z + 0.35)
     if (t >= 0 && t <= MELEE_REACH + 0.2 && t < best) {
       best = t
       target.kind = 'ent'
       target.eid = r.eid
+      target.dist = t
+    }
+  }
+  // Mobs in your lane can be hit too.
+  for (const mob of runtime.mobs.values()) {
+    if (!sameLane(ex, ez, mob.x, mob.z)) continue
+    const { halfW, height } = MOBS[mob.kind] || MOBS.brute
+    const t = rayBox(ex, ey, ez, dx, dy, dz, mob.x - halfW, mob.y, mob.z - halfW, mob.x + halfW, mob.y + height, mob.z + halfW)
+    if (t >= 0 && t <= MELEE_REACH + 0.2 && t < best) {
+      best = t
+      target.kind = 'mob'
+      target.mobId = mob.id
       target.dist = t
     }
   }
@@ -46,7 +61,7 @@ function placeable(world, b, x, y, z) {
   if (here !== B.AIR && BLOCKS[here].render !== 'cross') return false
   const touching =
     world.isSolid(x + 1, y, z) || world.isSolid(x - 1, y, z) || world.isSolid(x, y + 1, z) || world.isSolid(x, y - 1, z) || world.isSolid(x, y, z + 1) || world.isSolid(x, y, z - 1)
-  if (!touching) return false
+  if (!touching || !sameLane(b.x, b.z, x + 0.5, z + 0.5)) return false
   if (cellOverlapsBody(x, y, z, b.x, b.y, b.z, PLAYER.halfW - 0.02, PLAYER.height - 0.02)) return false
   for (const r of runtime.remotes.values()) if (cellOverlapsBody(x, y, z, r.x, r.y, r.z, 0.28, 1.75)) return false
   return true
@@ -55,7 +70,7 @@ function placeable(world, b, x, y, z) {
 /**
  * Where a block would go if you placed one now (`runtime.place`, also drawn as the
  * white preview box): against the face you're aiming at, as usual - or, when you aim
- * past an edge at nothing (over the lava), the free cell in the row under your feet
+ * past an edge at nothing (over the sea), the free cell in the row under your feet
  * that is closest to where you're looking. That second rule is what makes bridging
  * easy: look ahead and down past the edge, click, walk on, click.
  */
@@ -66,7 +81,7 @@ export function findPlacement(world, b, eyeY, dx, dy, dz) {
   if (kind !== 'block' && kind !== 'tnt') return
   const t = runtime.target
   const fy = Math.floor(b.y - 0.01) - 1
-  if (t.kind === 'ent') return
+  if (t.kind === 'ent' || t.kind === 'mob') return
   if (t.kind === 'block') {
     const x = t.x + t.nx
     const y = t.y + t.ny

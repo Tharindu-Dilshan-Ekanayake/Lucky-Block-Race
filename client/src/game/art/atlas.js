@@ -377,6 +377,77 @@ function flowerTile(p, petal) {
   p.put(7, 4, [255, 230, 80])
 }
 
+// --- The race course: a floor and a rail tile per lane colour, checkpoints, portals ---
+
+/** Lane colours: the floor's base colour. Rails are the same colour, paled. */
+const LANE_TINTS = {
+  red: '#e2433a',
+  orange: '#ee8a24',
+  yellow: '#f2c82a',
+  green: '#58c23c',
+  cyan: '#27bfd6',
+  blue: '#3b47dc',
+  purple: '#8a35dc',
+  pink: '#de5cc0',
+}
+const mix = (c, to, k) => [c[0] + (to[0] - c[0]) * k, c[1] + (to[1] - c[1]) * k, c[2] + (to[2] - c[2]) * k]
+const WHITE = [255, 255, 255]
+
+/** A lane floor: flat colour, a paler rim and a little white dash mark. */
+function laneTile(p, base) {
+  p.noise(base, 0.04)
+  const c = hex(base)
+  const rim = mix(c, WHITE, 0.22)
+  for (let i = 0; i < T; i += 1) {
+    p.put(i, 0, rim)
+    p.put(0, i, rim)
+    p.put(i, 15, p.shade(c, 0.86))
+    p.put(15, i, p.shade(c, 0.86))
+  }
+  const dash = mix(c, WHITE, 0.7)
+  for (const [x, y] of [[9, 5], [10, 4], [11, 3], [7, 8], [8, 7], [9, 6], [5, 11], [6, 10]]) p.put(x, y, dash)
+}
+
+/** A lane rail: pale stained glass with a white frame and two shine streaks. */
+function railTile(p, base) {
+  const c = mix(hex(base), WHITE, 0.55)
+  for (let y = 0; y < T; y += 1) for (let x = 0; x < T; x += 1) p.put(x, y, p.vary(c, 0.03))
+  const frame = mix(c, WHITE, 0.6)
+  for (let i = 0; i < T; i += 1) {
+    p.put(i, 0, frame)
+    p.put(0, i, frame)
+    p.put(i, 15, p.shade(c, 0.9))
+    p.put(15, i, p.shade(c, 0.9))
+  }
+  for (let i = 0; i < 5; i += 1) p.put(3 + i, 8 - i, WHITE)
+  for (let i = 0; i < 3; i += 1) p.put(9 + i, 12 - i, WHITE)
+}
+
+for (const [name, tint] of Object.entries(LANE_TINTS)) {
+  TILES[`lane_${name}`] = (p) => laneTile(p, tint)
+  TILES[`rail_${name}`] = (p) => railTile(p, tint)
+}
+
+/** Checkpoint / finish strip: a 2x2 black-and-white check. */
+TILES.checker = (p) => {
+  const dark = hex('#1f1f24')
+  const light = hex('#f1f1f1')
+  for (let y = 0; y < T; y += 1) for (let x = 0; x < T; x += 1) p.put(x, y, p.vary((x < 8) === (y < 8) ? light : dark, 0.05))
+}
+
+/** Finish portal: a swirl of cyan and blue, every other pixel see-through. */
+TILES.portal = (p) => {
+  const a = hex('#8ef3ff')
+  const b = hex('#2b7bff')
+  for (let y = 0; y < T; y += 1) {
+    for (let x = 0; x < T; x += 1) {
+      const v = (Math.sin(x * 0.8 + y * 0.45) + Math.sin(y * 0.9 - x * 0.35)) * 0.25 + 0.5
+      const solid = (x + y) % 2 === 0 || v > 0.78
+      p.put(x, y, mix(b, a, v), solid ? 255 : 0)
+    }
+  }
+}
+
 const TILE_NAMES = TILE_ORDER
 if (import.meta.env.DEV && TILE_ORDER.some((name) => !TILES[name])) console.error('[atlas] TILE_ORDER names a tile with no painter')
 

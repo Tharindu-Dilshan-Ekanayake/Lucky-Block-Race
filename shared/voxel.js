@@ -45,14 +45,39 @@ export const B = {
   WOOL_YELLOW: 34,
   WATER: 35,
   QUARTZ: 36,
+  // The race course: a floor and a rail colour per lane (rainbow order, lane 0 first).
+  LANE_RED: 37,
+  LANE_ORANGE: 38,
+  LANE_YELLOW: 39,
+  LANE_GREEN: 40,
+  LANE_CYAN: 41,
+  LANE_BLUE: 42,
+  LANE_PURPLE: 43,
+  LANE_PINK: 44,
+  RAIL_RED: 45,
+  RAIL_ORANGE: 46,
+  RAIL_YELLOW: 47,
+  RAIL_GREEN: 48,
+  RAIL_CYAN: 49,
+  RAIL_BLUE: 50,
+  RAIL_PURPLE: 51,
+  RAIL_PINK: 52,
+  CHECKER: 53,
+  PORTAL: 54,
+  BARRIER: 55,
 }
+
+/** Lane colours in course order: the floor and rail block of each lane. */
+export const LANE_COLORS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink']
+export const LANE_FLOORS = LANE_COLORS.map((c) => B[`LANE_${c.toUpperCase()}`])
+export const LANE_RAILS = LANE_COLORS.map((c) => B[`RAIL_${c.toUpperCase()}`])
 
 /**
  * Per-block rules. `tex` is [top, side, bottom] tile names (the client paints them),
  * `hard` the seconds to break by hand (Infinity = unbreakable), `drop` the item a
  * broken block gives (null = nothing). `render`: 'solid' | 'cutout' (leaves, glass:
  * see-through pixels, still a full block) | 'cross' (flowers: two crossed quads, no
- * collision).
+ * collision). `ghost`: the crosshair goes straight through it (portals).
  */
 const def = (name, tex, hard, drop, extra = {}) => ({
   name,
@@ -102,9 +127,21 @@ BLOCKS[B.TALL_GRASS] = def('Tall Grass', 'tall_grass', 0, null, { solid: false, 
 BLOCKS[B.ORE] = def('Gem Ore', 'ore', 1.6, 'stone_bricks')
 BLOCKS[B.WATER] = def('Water', 'water', Infinity, null, { solid: false })
 BLOCKS[B.QUARTZ] = def('Quartz', ['quartz_top', 'quartz', 'quartz_top'], 0.9, 'stone_bricks')
+// The course itself can't be broken: no digging through your lane or into the next one.
+LANE_COLORS.forEach((c, i) => {
+  const name = c[0].toUpperCase() + c.slice(1)
+  BLOCKS[LANE_FLOORS[i]] = def(`${name} Lane`, `lane_${c}`, Infinity, null)
+  BLOCKS[LANE_RAILS[i]] = def(`${name} Rail`, `rail_${c}`, Infinity, null)
+})
+BLOCKS[B.CHECKER] = def('Checkpoint', 'checker', Infinity, null)
+BLOCKS[B.PORTAL] = def('Finish Portal', 'portal', Infinity, null, { solid: false, render: 'cutout', glow: true, ghost: true })
+/** Invisible wall above the lane rails: keeps everyone (and their reach) in their own lane. */
+BLOCKS[B.BARRIER] = { name: 'Barrier', tex: [null, null, null], hard: Infinity, drop: null, solid: true, render: 'none' }
 
 export const isSolidBlock = (id) => Boolean(BLOCKS[id]?.solid)
 export const isLucky = (id) => Boolean(BLOCKS[id]?.lucky)
+/** Does the crosshair stop at this block? Not at air or portals (barriers stop it, unseen). */
+export const stopsAim = (id) => id !== B.AIR && !BLOCKS[id]?.ghost
 
 /** A box of blocks, `sx` x `sy` x `sz`, one byte each; y is the slowest axis. */
 export class VoxelWorld {
@@ -113,6 +150,11 @@ export class VoxelWorld {
     this.sy = sy
     this.sz = sz
     this.data = data || new Uint8Array(sx * sy * sz)
+    /**
+     * The walking height (-1: none). Nothing ever looks up at the undersides of blocks
+     * at or below it, so the renderer leaves those faces out.
+     */
+    this.groundY = -1
   }
 
   inBounds(x, y, z) {
@@ -148,7 +190,9 @@ export class VoxelWorld {
   }
 
   clone() {
-    return new VoxelWorld(this.sx, this.sy, this.sz, this.data.slice())
+    const copy = new VoxelWorld(this.sx, this.sy, this.sz, this.data.slice())
+    copy.groundY = this.groundY
+    return copy
   }
 }
 

@@ -1,38 +1,50 @@
 import {
+  ARMOR,
+  armorPoints,
   ATTACK_COOLDOWN_MS,
+  BATTLE,
   BOT_LEVEL_IDS,
   BOT_LEVELS,
   BOT_NAMES,
   breakSeconds,
+  MAX_MOBS,
+  MOB_FROM_BLOCK,
+  MOB_KINDS,
+  MOBS,
   EFFECTS,
+  fullSet,
   QUICK_CHAT,
   QUICK_CHAT_MS,
+  BAG_SIZE,
   HOTBAR,
   ITEMS,
   LAVA,
   lavaHeight,
   LOBBY_SWORD,
-  MAP_CHOICES,
   LUCKY_BONUS_BLOCKS,
   MELEE_REACH,
   MODE_IDS,
   MODES,
+  noArmor,
   PROJECTILES,
   TEAMS,
   REACH,
   ROUND,
   rollLucky,
+  stageTiming,
   TNT,
+  zoneRadius,
 } from './balance.js'
 import { createBrain, thinkBot } from './bots.js'
-import { generateLobby, generateMatch, ISLAND_TOP, MAP_IDS, MATCH_SIZE } from './maps.js'
+import { ARENA, ARENA_OUTER, generateLobby, generateMatch, ISLAND_TOP, LANE_END, laneAt, laneMidX, MAP_IDS, MATCH_SIZE, PLAZA_Z0, sameLane, SPAWN_Z, TRACK_Y } from './maps.js'
 import { checkMove, createMoveState, resetMoveState } from './movecheck.js'
-import { cellOverlapsBody, createBody, PLAYER } from './physics.js'
+import { cellOverlapsBody, createBody, PLAYER, stepBody } from './physics.js'
 import { B, BLOCKS, blockKey, isLucky, isSolidBlock, raycastVoxels, rayBox } from './voxel.js'
 
 /**
  * The game's authority for one room: the lobby, the vote, and each round from the cages
- * to the winner. Runs inside the Colyseus room on the server, and inside the offline
+ * to the winner. A round's `fight` phase runs in stages (`match.stage`): the race down
+ * the lanes, the arena cages, then the battle. Runs inside the Colyseus room on the server, and inside the offline
  * stand-in in the browser, so the game plays the same either way.
  *
  * Players report where they are (movement is theirs, checked for speed); everything
@@ -40,7 +52,7 @@ import { B, BLOCKS, blockKey, isLucky, isSolidBlock, raycastVoxels, rayBox } fro
  * bots - is decided here and sent out as small messages:
  *
  * - `snap`   ~20 Hz: everyone's position in your zone
- * - `roster` who is here (names, capes, alive, kills)
+ * - `roster` who is here (names, sword skins, alive, kills)
  * - `phase`  round phase, time left, votes, lava
  * - `match`  the round's map and seed (+ edits so far), when you enter it
  * - `edits`  block changes `[x, y, z, id, ...]`
@@ -90,15 +102,13 @@ export class GameHost {
     this.nextEid = 1
     this.phase = 'waiting'
     this.phaseEnds = 0
-    /** The lobby vote's step: 'mode' first (and bots), then 'map' - and then the round. */
+    /** The lobby's step: the countdown ('wait'), then the 'mode' vote (and bots) - and then the round. */
     this.voteStage = 'mode'
     this.stageEnds = 0
     this.lockedMode = null
     this.lockedBots = null
     this.match = null
     this.lastMap = null
-    /** The maps on offer this round (MAP_CHOICES of them, never the last one played). */
-    this.mapOptions = MAP_IDS.slice(0, MAP_CHOICES)
     this.rosterDirty = true
     this.phaseDirty = true
     this.phaseSentAt = 0
@@ -109,12 +119,13 @@ export class GameHost {
 
   join(cid, name, look = {}) {
     const eid = this.nextEid++
-    const member = { cid, eid, name, afk: false, vote: null, mapVote: null, botVote: null, joinedAt: this.now(), rounds: 0, tutorial: 0 }
+    const member = { cid, eid, name, afk: false, vote: null, botVote: null, joinedAt: this.now(), rounds: 0, tutorial: 0 }
     this.members.set(cid, member)
-    const ent = this.makeEnt(eid, name, { cid, cape: look.cape, sword: look.sword, level: look.level || 1, vip: Boolean(look.vip) })
+    const ent = this.makeEnt(eid, name, { cid, sword: look.sword, level: look.level || 1, vip: Boolean(look.vip) })
     this.toLobby(ent, false)
     this.ents.set(eid, ent)
     this.sendTo(cid, 'hello', { eid })
+    if (this.match && (this.phase === 'cages' || this.phase === 'fight')) this.sendTo(cid, 'toast', { text: 'A round is on: press WATCH to see it, or wait for the next one', kind: 'info' })
     this.rosterDirty = true
     this.phaseDirty = true
     if (this.phase === 'waiting') this.maybeStartIntermission()
@@ -144,11 +155,10 @@ export class GameHost {
     this.phaseDirty = true
   }
 
-  /** Cosmetics changed (equipped a new cape or sword skin). */
+  /** Cosmetics changed (equipped a new sword skin). */
   setLook(cid, look) {
     const ent = this.entOf(cid)
     if (!ent) return
-    if (look.cape) ent.cape = look.cape
     if (look.sword) ent.sword = look.sword
     if (Number.isFinite(look.level)) ent.level = look.level
     if (typeof look.vip === 'boolean') ent.vip = look.vip
@@ -166,7 +176,6 @@ export class GameHost {
       cid: null,
       bot: false,
       name,
-      cape: 'none',
       sword: 'classic',
       zone: 'lobby',
       x: 0,
@@ -179,6 +188,8 @@ export class GameHost {
       hp: ROUND.hp,
       maxHp: ROUND.hp,
       inv: new Array(HOTBAR).fill(null),
+      bag: new Array(BAG_SIZE).fill(null),
+      armor: noArmor(),
       sel: 0,
       effects: {},
       kills: 0,
@@ -196,7 +207,6 @@ export class GameHost {
       awaitTp: null,
       dirty: true,
       ...extra,
-      cape: extra.cape || 'none',
       sword: extra.sword || 'classic',
     }
   }
@@ -215,6 +225,9 @@ export class GameHost {
         ent.sel = clamp(Math.floor(num(p.slot)), 0, HOTBAR - 1)
         ent.dirty = true
         return
+      case 'invMove':
+        if (ent.zone === 'match' && ent.alive) this.invMove(ent, Math.floor(num(p.from, -1)), Math.floor(num(p.to, -1)))
+        return
       case 'dig': {
         const x = Math.floor(num(p.x))
         const y = Math.floor(num(p.y))
@@ -229,6 +242,7 @@ export class GameHost {
       case 'place':
         return this.onPlace(ent, Math.floor(num(p.x)), Math.floor(num(p.y)), Math.floor(num(p.z)))
       case 'attack':
+        if (p.mob !== undefined) return this.onAttackMob(ent, Math.floor(num(p.mob)))
         return this.onAttack(ent, Math.floor(num(p.eid)))
       case 'use':
         return this.onUse(ent, p)
@@ -239,7 +253,7 @@ export class GameHost {
       case 'joinRound':
         return this.joinRound(ent)
       case 'voteBots':
-        if (BOT_LEVELS[p.level] && (this.phase === 'waiting' || (this.phase === 'intermission' && this.voteStage !== 'map'))) {
+        if (BOT_LEVELS[p.level] && (this.phase === 'waiting' || this.phase === 'intermission')) {
           member.botVote = p.level
           this.phaseDirty = true
         }
@@ -265,14 +279,8 @@ export class GameHost {
         else this.toMatchViewers('qc', msg)
         return
       }
-      case 'voteMap':
-        if (this.mapOptions.includes(p.map) && this.phase === 'intermission' && this.voteStage === 'map') {
-          member.mapVote = p.map
-          this.phaseDirty = true
-        }
-        return
       case 'vote':
-        if (MODES[p.mode] && (this.phase === 'waiting' || (this.phase === 'intermission' && this.voteStage !== 'map'))) {
+        if (MODES[p.mode] && (this.phase === 'waiting' || this.phase === 'intermission')) {
           member.vote = p.mode
           this.phaseDirty = true
         }
@@ -379,8 +387,8 @@ export class GameHost {
   maybeStartIntermission(ms = ROUND.intermissionMs) {
     if (this.phase !== 'waiting') return
     if (!this.eligibleMembers().length) return
-    // The countdown first (shorter if `ms` asks for less), then the two votes.
-    const wait = Math.max(0, ms - ROUND.modeVoteMs - ROUND.mapVoteMs)
+    // The countdown first (shorter if `ms` asks for less), then the mode vote.
+    const wait = Math.max(0, ms - ROUND.modeVoteMs)
     this.setPhase('intermission', wait)
     this.voteStage = wait > 0 ? 'wait' : 'mode'
     this.stageEnds = wait > 0 ? this.phaseEnds : this.now() + ROUND.modeVoteMs
@@ -397,16 +405,11 @@ export class GameHost {
     this.phaseDirty = true
   }
 
-  /** Step one is over: the mode (and bots) are decided, the map vote opens. */
+  /** The vote is over: the mode (and bots) are decided, and the round starts. */
   lockMode() {
     this.lockedMode = this.pickMode()
     this.lockedBots = this.pickBotLevel()
-    this.voteStage = 'map'
-    this.rollMapOptions()
-    for (const m of this.members.values()) m.mapVote = null
-    this.stageEnds = this.now() + ROUND.mapVoteMs
-    this.phaseEnds = this.stageEnds
-    this.phaseDirty = true
+    this.startMatch()
   }
 
   setPhase(phase, ms) {
@@ -421,17 +424,16 @@ export class GameHost {
       const voters = this.eligibleMembers()
       if (!voters.length) this.setPhase('waiting', 0)
       else {
-        // Each step ends when its time is up - or as soon as everyone has voted. Once the
-        // map is decided, the round starts.
+        // The countdown always runs out; the vote ends when its time is up - or as soon as
+        // everyone has voted - and the round starts.
         if (this.voteStage === 'wait' && now >= this.stageEnds) this.openModeVote()
         else if (this.voteStage === 'mode' && (now >= this.stageEnds || voters.every((m) => m.vote))) this.lockMode()
-        else if (this.voteStage === 'map' && (now >= this.stageEnds || voters.every((m) => m.mapVote))) this.startMatch()
       }
     } else if (this.phase === 'cages') {
       if (now >= this.phaseEnds) this.openCages()
     } else if (this.phase === 'fight') {
       this.tickFight(dt, now)
-      if (this.phase === 'fight' && now >= this.phaseEnds) this.timeUp()
+      if (this.phase === 'fight' && now >= this.phaseEnds) this.stageOver()
     } else if (this.phase === 'ended') {
       if (now >= this.phaseEnds) this.backToLobby()
     } else if (this.phase === 'waiting') {
@@ -441,28 +443,10 @@ export class GameHost {
     this.flush(dt, now)
   }
 
-  /** The most-voted map on offer (ties broken at random); with no votes, any of them. */
+  /** The arena's theme for the round: any of them but the last one played. */
   pickMap() {
-    const counts = this.mapVoteCounts()
-    const best = Math.max(0, ...Object.values(counts))
-    const pool = best ? this.mapOptions.filter((id) => counts[id] === best) : this.mapOptions
-    return pool[Math.floor(this.random() * pool.length)]
-  }
-
-  /** MAP_CHOICES different maps for the vote, leaving out the one just played. */
-  rollMapOptions() {
     const pool = MAP_IDS.filter((id) => id !== this.lastMap)
-    for (let i = pool.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(this.random() * (i + 1))
-      ;[pool[i], pool[j]] = [pool[j], pool[i]]
-    }
-    this.mapOptions = pool.slice(0, MAP_CHOICES)
-  }
-
-  mapVoteCounts() {
-    const counts = Object.fromEntries(this.mapOptions.map((id) => [id, 0]))
-    for (const m of this.members.values()) if (m.mapVote && counts[m.mapVote] !== undefined) counts[m.mapVote] += 1
-    return counts
+    return pool[Math.floor(this.random() * pool.length)]
   }
 
   pickMode() {
@@ -510,6 +494,16 @@ export class GameHost {
       spawns: gen.spawns,
       lucky: gen.lucky,
       middle: gen.middle,
+      arenaSpawns: gen.arenaSpawns,
+      checkpoints: gen.checkpoints,
+      stage: 'race',
+      stageStart: 0,
+      stageMs: 0,
+      finishCount: 0,
+      finishing: false,
+      zoneStart: 0,
+      mobs: [],
+      nextMob: 1,
       edits: new Map(),
       pending: [],
       tnts: [],
@@ -522,33 +516,19 @@ export class GameHost {
       stats: { deaths: {}, byPlayer: 0, firstKillMs: 0, lucky: 0, placed: 0 },
     }
     this.match.botLevel = botLevel
-    for (const m of this.members.values()) {
-      m.vote = null
-      m.mapVote = null
-    }
+    for (const m of this.members.values()) m.vote = null
 
+    // Only the people race (one lane each); bots join for the battle, filling it up to
+    // ROUND.fightSize (none if there are that many people).
     const fighters = []
     for (const m of humans.slice(0, ROUND.maxFighters)) fighters.push(this.ents.get(m.eid))
-    const botCount = botLevel === 'off' ? 0 : clamp(ROUND.minFighters - fighters.length, 0, ROUND.maxFighters - fighters.length)
-    const names = [...BOT_NAMES].sort(() => this.random() - 0.5)
-    for (let i = 0; i < botCount; i += 1) {
-      const eid = this.nextEid++
-      const capes = ['none', 'none', 'crimson', 'ocean', 'leaf', 'checker', 'pixel', 'lucky']
-      const bot = this.makeEnt(eid, names[i % names.length], {
-        bot: true,
-        cape: capes[Math.floor(this.random() * capes.length)],
-        // A believable level for the nameplate (from the eid, so the rng sequence is untouched).
-        level: 2 + ((eid * 7) % 19),
-      })
-      this.ents.set(eid, bot)
-      fighters.push(bot)
-    }
+    const fightSize = botLevel === 'off' ? fighters.length : Math.max(ROUND.fightSize, fighters.length)
     const hpBonus = MODES[mode].hpBonus
     // Fewer fighters than teams (a small no-bots round): fewer teams; one team is solo.
-    teamCount = Math.min(teamCount, fighters.length)
+    teamCount = Math.min(teamCount, fightSize)
     if (teamCount < 2) teamCount = 0
     const seats = this.seatFighters(fighters, teamCount)
-    this.match.teamSize = teamCount ? Math.max(...seats.sizes) : 1
+    this.match.teamSize = teamCount ? Math.ceil(fightSize / teamCount) : 1
     this.match.teams = teamCount
     for (const { ent, island, team, bonus } of seats.list) {
       // In solo everyone is their own team, so "same team" never matches.
@@ -559,10 +539,12 @@ export class GameHost {
       const s = gen.spawns[island]
       ent.zone = 'match'
       ent.alive = true
-      ent.maxHp = ROUND.hp + hpBonus + bonus
+      // (Team sizes are evened out with hearts once the bots are in, as the battle starts.)
+      ent.maxHp = ROUND.hp + hpBonus + (botLevel === 'off' ? bonus : 0)
       ent.hp = ent.maxHp
       ent.inv = new Array(HOTBAR).fill(null)
-      ent.inv[0] = { id: 'wood_sword', n: 1 }
+      ent.bag = new Array(BAG_SIZE).fill(null)
+      ent.inv[0] = { id: 'pickaxe', n: 1 }
       ent.sel = 0
       ent.effects = {}
       ent.kills = 0
@@ -574,7 +556,8 @@ export class GameHost {
       ent.lastHurtAt = 0
       ent.dirty = true
       ent.island = island
-      ent.yaw = Math.atan2(-(gen.middle.x - s.x), -(gen.middle.z - s.z))
+      this.resetRacer(ent)
+      ent.yaw = s.yaw ?? Math.atan2(-(gen.middle.x - s.x), -(gen.middle.z - s.z))
       if (ent.bot) {
         ent.body = createBody(s.x, s.y, s.z)
         ent.brain = createBrain(this.random, this.match.botLevel)
@@ -600,7 +583,7 @@ export class GameHost {
     const m = this.match
     if (!m || (this.phase !== 'cages' && this.phase !== 'fight')) return 'No round to join'
     if (ent.zone === 'match' || ent.playedRound === m) return 'You already played this round'
-    if (this.phase === 'fight' && (this.phaseEnds - this.now() < 40_000 || m.lavaY > ISLAND_TOP - 6)) return 'Too late to join this round'
+    if (this.phase === 'fight' && (m.stage !== 'race' || m.finishing || this.phaseEnds - this.now() < 40_000)) return 'Too late to join this round'
     const bot = [...this.ents.values()].some((e) => e.bot && e.alive && e.zone === 'match')
     if (!bot && this.freeIslands().length === 0) return 'This round is full'
     return null
@@ -646,7 +629,8 @@ export class GameHost {
     let y
     let z
     if (bot) {
-      Object.assign(ent, { team: bot.team, island: bot.island, hp: bot.hp, maxHp: bot.maxHp, inv: bot.inv.map((s) => (s ? { ...s } : null)), sel: bot.sel, yaw: bot.yaw })
+      Object.assign(ent, { team: bot.team, island: bot.island, hp: bot.hp, maxHp: bot.maxHp, inv: bot.inv.map((s) => (s ? { ...s } : null)), bag: (bot.bag || []).map((s) => (s ? { ...s } : null)), sel: bot.sel, yaw: bot.yaw })
+      Object.assign(ent, { cp: bot.cp, finished: bot.finished, lastZoneAt: 0, armor: { ...bot.armor } })
       x = bot.x
       y = bot.y
       z = bot.z
@@ -662,10 +646,12 @@ export class GameHost {
         ent.team = Math.max(-1, ...[...this.ents.values()].map((e) => (e.playedRound === m ? e.team : -1))) + 1
       }
       ent.island = island
+      this.resetRacer(ent)
       ent.maxHp = ROUND.hp + (MODES[m.mode].hpBonus || 0)
       ent.hp = ent.maxHp
       ent.inv = new Array(HOTBAR).fill(null)
-      ent.inv[0] = { id: 'wood_sword', n: 1 }
+      ent.bag = new Array(BAG_SIZE).fill(null)
+      ent.inv[0] = { id: 'pickaxe', n: 1 }
       ent.sel = 0
       const s = m.spawns[island]
       x = s.x
@@ -732,8 +718,8 @@ export class GameHost {
   }
 
   /**
-   * The bots the room voted for; with no votes, none. Alone in the room there are always
-   * bots: the level voted for, else Medium.
+   * The bots the room voted for (they fill the battle up to ROUND.fightSize); with no
+   * votes, Medium. Alone in the room there are always bots: the level voted for, else Medium.
    */
   pickBotLevel() {
     if (this.eligibleMembers().length < 2) {
@@ -742,7 +728,7 @@ export class GameHost {
     }
     const counts = this.botVoteCounts()
     const best = Math.max(0, ...Object.values(counts))
-    if (!best) return 'off'
+    if (!best) return 'normal'
     const top = BOT_LEVEL_IDS.filter((id) => counts[id] === best)
     return top[Math.floor(this.random() * top.length)]
   }
@@ -776,7 +762,365 @@ export class GameHost {
       }
     }
     m.fightStart = this.now()
-    this.setPhase('fight', ROUND.fightMs)
+    this.startStage('race', stageTiming(m.mode, 'raceMs'))
+  }
+
+  // --- Stages: race, arena cages, battle -------------------------------------------------
+
+  /** A fighter's race state, fresh: no armor, no checkpoint yet, not finished. */
+  resetRacer(ent) {
+    ent.armor = noArmor()
+    ent.cp = 0
+    ent.finished = 0
+    ent.lastZoneAt = 0
+  }
+
+  startStage(stage, ms) {
+    const m = this.match
+    m.stage = stage
+    m.stageStart = this.now()
+    m.stageMs = ms
+    this.setPhase('fight', ms)
+  }
+
+  /** The clock ran out on a stage: on to the next. */
+  stageOver() {
+    const stage = this.match.stage
+    if (stage === 'race') this.startArena()
+    else if (stage === 'arena') this.startBattle()
+    else this.timeUp()
+  }
+
+  /** Where a fighter stands on their lane: the last checkpoint passed (or the start). */
+  checkpointSpot(ent) {
+    const cps = this.match.checkpoints
+    const z = ent.cp > 0 ? cps[ent.cp - 1] + 1.5 : SPAWN_Z + 0.5
+    return { x: laneMidX(ent.island), y: TRACK_Y + 1, z }
+  }
+
+  /** In front of your own portal, on the plaza. */
+  plazaSpot(ent) {
+    return { x: laneMidX(ent.island), y: TRACK_Y + 1, z: PLAZA_Z0 + 3.5 }
+  }
+
+  arenaSpot(ent) {
+    const spots = this.match.arenaSpawns
+    return spots[ent.island % spots.length]
+  }
+
+  /** Somewhere safe for this stage, for a fighter who fell before the battle. */
+  safeSpot(ent) {
+    const stage = this.match.stage
+    if (stage === 'race' && !ent.finished) return this.checkpointSpot(ent)
+    if (stage === 'arena') return this.arenaSpot(ent)
+    return this.plazaSpot(ent)
+  }
+
+  /** Before the battle nobody is out: a fall (or a trap) just sends you back. */
+  respawn(ent) {
+    const m = this.match
+    ent.hp = ent.maxHp
+    ent.effects = {}
+    ent.lastHitBy = null
+    ent.dirty = true
+    const s = this.safeSpot(ent)
+    const yaw = m.stage === 'arena' ? Math.atan2(-(ARENA.x - s.x), -(ARENA.z - s.z)) : Math.PI
+    this.teleport(ent, s.x, s.y, s.z, yaw)
+    if (ent.brain) {
+      ent.brain.goal = 'idle'
+      ent.brain.target = null
+      ent.brain.thinkAt = 0
+    }
+    if (ent.cid) {
+      const text = m.stage === 'race' && !ent.finished ? (ent.cp ? `Back to checkpoint ${ent.cp}!` : 'Back to the start!') : 'Saved! No one is out before the battle'
+      this.sendTo(ent.cid, 'toast', { text, kind: 'error' })
+    }
+  }
+
+  /**
+   * The race: checkpoints and the finish, nobody leaving their lane
+   * (a launch or a pearl over the wall sends you back), finished players staying on the
+   * plaza. Ends early once everyone still in it has finished.
+   */
+  tickRace(now) {
+    const m = this.match
+    const cps = m.checkpoints
+    let running = 0
+    for (const e of this.aliveFighters()) {
+      if (e.finished) {
+        // No going back up the lanes once you're through.
+        if (e.z <= LANE_END + 0.2) {
+          const s = this.plazaSpot(e)
+          this.teleport(e, s.x, s.y, s.z, Math.PI)
+        }
+        continue
+      }
+      running += 1
+      const lane = laneAt(e.x, e.z)
+      if (lane >= 0 && lane !== e.island) {
+        this.respawn(e)
+        continue
+      }
+      while (e.cp < cps.length && e.z > cps[e.cp] + 0.5) {
+        e.cp += 1
+        e.dirty = true
+        if (e.cid) this.sendTo(e.cid, 'toast', { text: `Checkpoint ${e.cp}/${cps.length}`, kind: 'success' })
+      }
+      if (e.z > LANE_END + 0.5) {
+        this.finishRace(e, now)
+        running -= 1
+      }
+    }
+    if (running === 0) this.phaseEnds = now
+  }
+
+  finishRace(ent, now) {
+    const m = this.match
+    m.finishCount += 1
+    ent.finished = m.finishCount
+    ent.dirty = true
+    const nth = ['1st', '2nd', '3rd'][m.finishCount - 1] || `${m.finishCount}th`
+    this.toMatchViewers('toast', { text: `${ent.name} has completed the run! (${nth})`, kind: m.finishCount === 1 ? 'success' : 'info' })
+    if (ent.cid) this.sendTo(ent.cid, 'finished', { place: m.finishCount })
+    // The first one through starts the clock on everyone else.
+    if (!m.finishing) {
+      m.finishing = true
+      this.phaseEnds = Math.min(this.phaseEnds, now + stageTiming(m.mode, 'finishWindowMs'))
+      m.stageMs = this.phaseEnds - m.stageStart
+    }
+    this.phaseDirty = true
+  }
+
+  /** The race is over: everyone into a glass cage round the arena, a few seconds to get ready. */
+  startArena() {
+    const m = this.match
+    this.fillWithBots()
+    for (const e of this.aliveFighters()) {
+      const s = this.arenaSpot(e)
+      const x = Math.floor(s.x)
+      const z = Math.floor(s.z)
+      for (let y = TRACK_Y + 1; y <= TRACK_Y + 3; y += 1) {
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (m.world.get(x + dx, y, z + dz) === B.AIR) this.setBlock(x + dx, y, z + dz, B.CAGE)
+      }
+      if (m.world.get(x, TRACK_Y + 4, z) === B.AIR) this.setBlock(x, TRACK_Y + 4, z, B.CAGE)
+      e.maxHp += BATTLE.bonusHp
+      e.hp = e.maxHp
+      e.dirty = true
+      this.teleport(e, s.x, s.y, s.z, Math.atan2(-(ARENA.x - s.x), -(ARENA.z - s.z)))
+    }
+    this.startStage('arena', BATTLE.cagesMs)
+    this.toMatchViewers('toast', { text: 'Race over! Last one standing wins!', kind: 'info' })
+  }
+
+  /**
+   * Bots for the battle: enough to make ROUND.fightSize fighters with the people still in
+   * the round (none if the room voted no bots). Each gets a free arena spot, a team (the
+   * smallest) and a fighting kit by difficulty - they didn't race for loot. Smaller teams
+   * then get extra hearts.
+   */
+  fillWithBots() {
+    const m = this.match
+    const people = this.aliveFighters()
+    const need = m.botLevel === 'off' ? 0 : Math.max(0, ROUND.fightSize - people.length)
+    const used = new Set(people.map((e) => e.island))
+    const free = [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => !used.has(i))
+    const names = BOT_NAMES.filter((n) => !people.some((e) => e.name === n)).sort(() => this.random() - 0.5)
+    const kits = {
+      easy: { swords: ['stone_sword', 'stone_sword', 'iron_sword'], armor: [null, null, 'iron_chest'] },
+      normal: { swords: ['stone_sword', 'iron_sword', 'iron_sword', 'diamond_sword'], armor: ['iron_chest', 'iron_helmet', 'iron_set', null] },
+      hard: { swords: ['iron_sword', 'diamond_sword', 'diamond_sword', 'blaze_sword'], armor: ['iron_set', 'diamond_chest', 'iron_set', 'diamond_set'] },
+    }
+    const kit = kits[m.botLevel] || kits.normal
+    const pick = (list) => list[Math.floor(this.random() * list.length)]
+    const hpBonus = MODES[m.mode].hpBonus
+    for (let k = 0; k < need && k < free.length; k += 1) {
+      const eid = this.nextEid++
+      const bot = this.makeEnt(eid, names[k % names.length], {
+        bot: true,
+        // A believable level for the nameplate (from the eid, so the rng sequence is untouched).
+        level: 2 + ((eid * 7) % 19),
+      })
+      this.resetRacer(bot)
+      bot.island = free[k]
+      if (m.teams) {
+        const sizes = Array.from({ length: m.teams }, (_, t) => this.aliveFighters().filter((e) => e.team === t).length)
+        bot.team = sizes.indexOf(Math.min(...sizes))
+      } else {
+        bot.team = Math.max(-1, ...[...this.ents.values()].map((e) => (e.playedRound === m ? e.team : -1))) + 1
+      }
+      Object.assign(bot, { zone: 'match', alive: true, maxHp: ROUND.hp + hpBonus, hp: ROUND.hp + hpBonus, rewarded: null, pendingReward: false, playedRound: m, effects: {}, kills: 0, lucky: 0, placed: 0 })
+      bot.inv = new Array(HOTBAR).fill(null)
+      bot.bag = new Array(BAG_SIZE).fill(null)
+      bot.inv[0] = { id: pick(kit.swords), n: 1 }
+      bot.inv[1] = { id: 'bread', n: 3 }
+      bot.inv[2] = { id: 'wool', n: 16 }
+      const armor = pick(kit.armor)
+      if (armor) this.equip(bot, armor)
+      bot.body = createBody(0, TRACK_Y + 1, 0)
+      bot.brain = createBrain(this.random, m.botLevel)
+      this.ents.set(eid, bot)
+      m.fighters += 1
+    }
+    // Teams of unequal size: the smaller ones get hearts to make up for it.
+    if (m.teams) {
+      const alive = this.aliveFighters()
+      const sizes = Array.from({ length: m.teams }, (_, t) => alive.filter((e) => e.team === t).length)
+      const biggest = Math.max(...sizes)
+      m.teamSize = biggest
+      for (const e of alive) {
+        e.maxHp = ROUND.hp + hpBonus + (biggest - sizes[e.team]) * 4
+        e.hp = e.maxHp
+      }
+    }
+    this.rosterDirty = true
+  }
+
+  /** The cages open: fight! The zone starts closing in a moment. */
+  startBattle() {
+    const m = this.match
+    for (const s of m.arenaSpawns) {
+      for (let y = TRACK_Y + 1; y <= TRACK_Y + 4; y += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          for (let dz = -1; dz <= 1; dz += 1) {
+            const x = Math.floor(s.x) + dx
+            const z = Math.floor(s.z) + dz
+            if (m.world.get(x, y, z) === B.CAGE) this.setBlock(x, y, z, B.AIR)
+          }
+        }
+      }
+    }
+    m.zoneStart = this.now() + stageTiming(m.mode, 'zoneDelayMs')
+    this.startStage('battle', BATTLE.ms)
+    this.checkWin()
+  }
+
+  /** Once the zone is closing, outside it you take damage every second. */
+  tickZone(now) {
+    const m = this.match
+    if (now < m.zoneStart) return
+    const r = zoneRadius(now - m.zoneStart, m.mode)
+    for (const e of this.aliveFighters()) {
+      if (Math.hypot(e.x - ARENA.x, e.z - ARENA.z) <= r || now - e.lastZoneAt < BATTLE.zoneTickMs) continue
+      e.lastZoneAt = now
+      this.damage(e, BATTLE.zoneDamage, null, 'zone')
+    }
+  }
+
+  // --- Mobs: the Brute ---------------------------------------------------------------------
+
+  /**
+   * `count` mobs of `kind` climb out of an unlucky block, after whoever opened it
+   * (lightning instead if too many are out already).
+   */
+  spawnMobs(kind, count, ent, x, y, z) {
+    const m = this.match
+    const now = this.now()
+    const stats = MOBS[kind]
+    if (m.stage !== 'race' || m.mobs.length + count > MAX_MOBS) {
+      this.unlucky(ent, 'lightning', x, y, z)
+      return
+    }
+    for (let k = 0; k < count; k += 1) {
+      const mx = x + 0.5 + (count > 1 ? (k - (count - 1) / 2) * 1.2 : 0)
+      const mz = z + 0.5
+      const mob = { id: m.nextMob++, kind, hp: stats.hp, maxHp: stats.hp, body: createBody(mx, y, mz), x: mx, y, z: mz, yaw: ent.yaw + Math.PI, anim: 0, target: ent.eid, lastAttackAt: now - stats.attackMs + stats.firstSwingMs, bornAt: now }
+      m.mobs.push(mob)
+      this.toMatchViewers('mobSpawn', { id: mob.id, kind, x: mx, y, z: mz })
+    }
+  }
+
+  /** Mobs chase someone racing in their lane and hit when close; they leave after a while. */
+  tickMobs(dt, now) {
+    const m = this.match
+    for (let i = m.mobs.length - 1; i >= 0; i -= 1) {
+      const mob = m.mobs[i]
+      const stats = MOBS[mob.kind]
+      const b = mob.body
+      const chaseable = (e) => e && e.alive && e.zone === 'match' && !e.finished && sameLane(b.x, b.z, e.x, e.z) && Math.hypot(e.x - b.x, e.z - b.z) < stats.sight
+      let t = this.ents.get(mob.target)
+      if (!chaseable(t)) {
+        t = null
+        let best = Infinity
+        for (const e of this.aliveFighters()) {
+          const d = Math.hypot(e.x - b.x, e.z - b.z)
+          if (d < best && chaseable(e)) {
+            best = d
+            t = e
+          }
+        }
+        mob.target = t ? t.eid : null
+      }
+      const input = { moveX: 0, moveZ: 0, jump: false, sprint: false, sneak: false, guard: false, autoJump: true }
+      if (t) {
+        const dx = t.x - b.x
+        const dz = t.z - b.z
+        const d = Math.hypot(dx, dz) || 1
+        mob.yaw = Math.atan2(-dx, -dz)
+        if (d > stats.reach * 0.6) {
+          input.moveX = dx / d
+          input.moveZ = dz / d
+        }
+        if (d < stats.reach && Math.abs(t.y - b.y) < 2 && now - mob.lastAttackAt >= stats.attackMs) {
+          mob.lastAttackAt = now
+          this.toMatchViewers('mobSwing', { id: mob.id })
+          this.damage(t, stats.damage, null, mob.kind, (dx / d) * stats.knock, (dz / d) * stats.knock, 5)
+        }
+      }
+      stepBody(m.world, b, input, dt, stats.speed, 1)
+      mob.x = b.x
+      mob.y = b.y
+      mob.z = b.z
+      mob.anim = input.moveX || input.moveZ ? 1 : 0
+      if (m.stage !== 'race' || b.y < m.lavaY || now - mob.bornAt > stats.lifeMs) this.removeMob(i, null)
+    }
+  }
+
+  /** A mob goes: beaten by `killer`, or just leaving. */
+  removeMob(index, killer) {
+    const m = this.match
+    const mob = m.mobs.splice(index, 1)[0]
+    this.toMatchViewers('mobGone', { id: mob.id, x: mob.x, y: mob.y, z: mob.z, killed: Boolean(killer) })
+    if (killer?.cid) this.sendTo(killer.cid, 'toast', { text: `${MOBS[mob.kind].name} defeated!`, kind: 'success' })
+  }
+
+  /** A player's hit on a mob (checked like a hit on a player: cooldown, reach, same lane). */
+  onAttackMob(ent, id) {
+    if (!this.canAct(ent)) return
+    const mob = this.match.mobs.find((mb) => mb.id === id)
+    if (!mob || this.now() - ent.lastAttackAt < ATTACK_COOLDOWN_MS * 0.8 || !sameLane(ent.x, ent.z, mob.x, mob.z)) return
+    const e = this.eye(ent)
+    const { halfW, height } = MOBS[mob.kind]
+    const nx = clamp(e.x, mob.x - halfW, mob.x + halfW)
+    const ny = clamp(e.y, mob.y, mob.y + height)
+    const nz = clamp(e.z, mob.z - halfW, mob.z + halfW)
+    if (Math.hypot(nx - e.x, ny - e.y, nz - e.z) > MELEE_REACH + REACH_SLACK) return
+    this.hitMob(ent, mob)
+  }
+
+  /** Hits a mob with what `ent` holds: it reels back a little; at 0 it's beaten. */
+  hitMob(ent, mob) {
+    const now = this.now()
+    ent.lastAttackAt = now
+    const item = ITEMS[this.heldItem(ent)] || ITEMS.fist
+    let dmg = item.kind === 'sword' || item.kind === 'tool' ? item.dmg : 1
+    if (ent.effects.strength > now) dmg += EFFECTS.strength.dmgAdd
+    const dx = mob.x - ent.x
+    const dz = mob.z - ent.z
+    const len = Math.hypot(dx, dz) || 1
+    mob.body.pushX += (dx / len) * 3
+    mob.body.pushZ += (dz / len) * 3
+    mob.hp -= dmg
+    this.toZone('match', 'swing', { eid: ent.eid }, ent.cid)
+    this.toMatchViewers('mobHurt', { id: mob.id, by: ent.eid, dmg })
+    if (mob.hp <= 0) this.removeMob(this.match.mobs.indexOf(mob), ent)
+  }
+
+  /** Where blocks can be broken or placed: your lane in the race, the arena in the battle. */
+  canEdit(x, z) {
+    const stage = this.match.stage
+    if (stage === 'race') return laneAt(x + 0.5, z + 0.5) >= 0
+    if (stage === 'battle') return Math.hypot(x + 0.5 - ARENA.x, z + 0.5 - ARENA.z) < ARENA_OUTER
+    return false
   }
 
   timeUp() {
@@ -800,14 +1144,15 @@ export class GameHost {
   checkWin(lastDead = null) {
     if (this.phase !== 'fight' && this.phase !== 'cages') return
     const alive = this.aliveFighters()
-    // One team (or one player) left - or everyone gone at once in the lava, when the
-    // last one to fall wins.
-    if (this.aliveTeams().size <= 1) this.endMatch(alive[0] || lastDead)
-    else if (!alive.some((e) => !e.bot)) {
-      // Every real player is out: the bots don't play on by themselves. The healthiest
-      // bot takes the round and everyone heads back for the next one.
+    const battle = this.phase === 'fight' && this.match.stage === 'battle'
+    if (!alive.some((e) => !e.bot)) {
+      // Every real player is out (or gone): the bots don't play on by themselves. The
+      // healthiest bot takes the round and everyone heads back for the next one.
       alive.sort((a, b) => b.hp - a.hp || b.kills - a.kills)
-      this.endMatch(alive[0])
+      this.endMatch(alive[0] || lastDead)
+    } else if (battle && this.aliveTeams().size <= 1) {
+      // One team (or one player) left in the battle. (Racing alone is fine.)
+      this.endMatch(alive[0] || lastDead)
     }
   }
 
@@ -873,13 +1218,15 @@ export class GameHost {
     ent.hp = ROUND.hp
     ent.maxHp = ROUND.hp
     ent.inv = new Array(HOTBAR).fill(null)
+    ent.bag = new Array(BAG_SIZE).fill(null)
+    ent.armor = noArmor()
     ent.effects = {}
     ent.dirty = true
     const s = this.lobby.spawn
     const a = this.random() * Math.PI * 2
     const r = this.random() * 3
-    // Facing the plaza (yaw 0 looks toward -z).
-    this.teleport(ent, s.x + Math.cos(a) * r, s.y, s.z + Math.sin(a) * r, 0)
+    // Facing the lanes and the whole race ahead.
+    this.teleport(ent, s.x + Math.cos(a) * r, s.y, s.z + Math.sin(a) * r, s.yaw ?? 0)
     if (announce && ent.cid) this.sendTo(ent.cid, 'lobby', {})
   }
 
@@ -939,6 +1286,10 @@ export class GameHost {
       if (ent.bot) thinkBot(this, ent, dt, now)
       this.tickStatus(ent, now)
     }
+    if (this.phase !== 'fight') return
+    if (m.mobs.length) this.tickMobs(dt, now)
+    if (m.stage === 'race') this.tickRace(now)
+    else if (m.stage === 'battle') this.tickZone(now)
     this.tickProjectiles(dt, now)
     for (let i = m.tnts.length - 1; i >= 0; i -= 1) {
       if (now >= m.tnts[i].at) {
@@ -951,19 +1302,15 @@ export class GameHost {
   tickStatus(ent, now) {
     const m = this.match
     if (!ent.alive) return
-    // Lava and the void.
+    // Off the edge of the world.
     if (ent.y < -12 || ent.x < -8 || ent.z < -8 || ent.x > MATCH_SIZE.x + 8 || ent.z > MATCH_SIZE.z + 8) {
       this.damage(ent, 999, ent.lastHitBy && now - ent.lastHitBy.at < 10000 ? ent.lastHitBy.eid : null, 'void')
       return
     }
+    // The sea, far under the course: fall in and you're out (a knock off counts as a kill).
     if (ent.y < m.lavaY - 0.1) {
-      if (now - ent.lastLavaAt >= LAVA.tickMs) {
-        ent.lastLavaAt = now
-        ent.effects.burn = now + 3000
-        const by = ent.lastHitBy && now - ent.lastHitBy.at < 10000 ? ent.lastHitBy.eid : null
-        this.damage(ent, LAVA.damage, by, 'lava', 0, 0, 7)
-        if (!ent.alive) return
-      }
+      this.damage(ent, 999, ent.lastHitBy && now - ent.lastHitBy.at < 10000 ? ent.lastHitBy.eid : null, 'lava')
+      return
     }
     const fx = ent.effects
     if (fx.burn > now && now - ent.lastBurnAt >= 1000) {
@@ -971,10 +1318,12 @@ export class GameHost {
       this.damage(ent, 1, fx.burnBy || null, 'burn')
       if (!ent.alive) return
     }
-    // Healing: a regen effect, or slowly on your own once you've been out of a fight.
+    // Healing: a regen effect, the full Lucky armor set, or slowly on your own once
+    // you've been out of a fight.
     const regen = fx.regen > now
-    const interval = regen ? 600 : NATURAL_REGEN_MS
-    if (ent.hp < ent.maxHp && (regen || now - ent.lastHurtAt > REGEN_DELAY_MS) && now - ent.lastRegenAt >= interval) {
+    const lucky = fullSet(ent.armor) === 'lucky'
+    const interval = regen ? 600 : lucky ? ARMOR.luckySetRegenMs : NATURAL_REGEN_MS
+    if (ent.hp < ent.maxHp && (regen || lucky || now - ent.lastHurtAt > REGEN_DELAY_MS) && now - ent.lastRegenAt >= interval) {
       ent.lastRegenAt = now
       ent.hp = Math.min(ent.maxHp, ent.hp + 1)
       ent.dirty = true
@@ -997,6 +1346,8 @@ export class GameHost {
 
   inReach(ent, x, y, z, reach = REACH + REACH_SLACK) {
     const e = this.eye(ent)
+    // Nothing in another lane is in reach: the wall between lanes goes all the way up.
+    if (!sameLane(ent.x, ent.z, x + 0.5, z + 0.5)) return false
     return Math.hypot(x + 0.5 - e.x, y + 0.5 - e.y, z + 0.5 - e.z) <= reach + 0.9
   }
 
@@ -1009,7 +1360,7 @@ export class GameHost {
     if (!this.canAct(ent)) return this.reject(ent, x, y, z)
     const id = m.world.get(x, y, z)
     const def = BLOCKS[id]
-    if (!def || id === B.AIR || !Number.isFinite(def.hard) || !this.inReach(ent, x, y, z)) return this.reject(ent, x, y, z)
+    if (!def || id === B.AIR || !Number.isFinite(def.hard) || !this.canEdit(x, z) || !this.inReach(ent, x, y, z)) return this.reject(ent, x, y, z)
     const need = breakSeconds(def.hard, this.heldItem(ent)) * 1000
     const dig = ent.dig
     if (need > 60 && (!dig || dig.key !== blockKey(x, y, z) || this.now() - dig.at < need * 0.7 - 150)) return this.reject(ent, x, y, z)
@@ -1061,6 +1412,12 @@ export class GameHost {
     }
     this.give(ent, 'wool', LUCKY_BONUS_BLOCKS)
     got.push(['wool', LUCKY_BONUS_BLOCKS])
+    // ...and maybe mobs climb out after you (in the race, from the ordinary blocks).
+    if (this.match.stage === 'race' && !rare && !bad && this.random() < MOB_FROM_BLOCK.chance) {
+      const spiders = this.random() < MOB_FROM_BLOCK.spiders
+      this.spawnMobs(spiders ? 'spider' : 'brute', spiders ? 2 : 1, ent, x, y, z)
+      if (ent.cid) this.sendTo(ent.cid, 'toast', { text: spiders ? 'Spiders! Fight them off!' : 'Uh oh... a Brute!', kind: 'error' })
+    }
     ent.dirty = true
     if (ent.cid) this.sendTo(ent.cid, 'loot', { x, y, z, text, items: got, rare, bad })
     this.toMatchViewers('pop', { x, y, z, rare, bad: Boolean(bad) })
@@ -1076,6 +1433,10 @@ export class GameHost {
       if (ent.alive) {
         ent.effects.burn = this.now() + 2000
       }
+    } else if (kind === 'brute') {
+      this.spawnMobs('brute', 1, ent, x, y, z)
+    } else if (kind === 'spiders') {
+      this.spawnMobs('spider', 2, ent, x, y, z)
     } else if (kind === 'launch') {
       const a = this.random() * Math.PI * 2
       this.knock(ent, Math.cos(a) * 3, 15, Math.sin(a) * 3)
@@ -1086,7 +1447,7 @@ export class GameHost {
     if (!this.canAct(ent)) return this.reject(ent, x, y, z)
     const slot = ent.inv[ent.sel]
     const item = slot && ITEMS[slot.id]
-    if (!item || (item.kind !== 'block' && item.kind !== 'tnt') || !this.inReach(ent, x, y, z)) return this.reject(ent, x, y, z)
+    if (!item || (item.kind !== 'block' && item.kind !== 'tnt') || !this.canEdit(x, z) || !this.inReach(ent, x, y, z)) return this.reject(ent, x, y, z)
     if (!this.placeBlock(ent, x, y, z)) this.reject(ent, x, y, z)
   }
 
@@ -1143,6 +1504,8 @@ export class GameHost {
           if (id === B.AIR) continue
           const def = BLOCKS[id]
           if (!Number.isFinite(def.hard) || def.hard >= 2.4) continue
+          // Only what could be broken by hand right now, and in the race only in the TNT's lane.
+          if (!this.canEdit(x, z) || !sameLane(cx, cz, x + 0.5, z + 0.5)) continue
           if (id === B.TNT && !(Math.floor(cx) === x && Math.floor(cy) === y && Math.floor(cz) === z)) {
             this.primeTnt(x, y, z, owner, 350 + this.random() * 300)
             continue
@@ -1153,7 +1516,7 @@ export class GameHost {
     }
     this.toMatchViewers('boom', { x: cx, y: cy, z: cz, r })
     for (const e of this.ents.values()) {
-      if (e.zone !== 'match' || !e.alive) continue
+      if (e.zone !== 'match' || !e.alive || !sameLane(cx, cz, e.x, e.z)) continue
       const dx = e.x - cx
       const dy = e.y + 0.9 - cy
       const dz = e.z - cz
@@ -1166,9 +1529,10 @@ export class GameHost {
   }
 
   onAttack(ent, targetEid) {
-    if (!this.canAct(ent)) return
+    if (!this.canAct(ent) || this.match.stage !== 'battle') return
     const target = this.ents.get(targetEid)
     if (!target || target === ent || target.zone !== 'match' || !target.alive || target.team === ent.team) return
+    if (!sameLane(ent.x, ent.z, target.x, target.z)) return
     const now = this.now()
     if (now - ent.lastAttackAt < ATTACK_COOLDOWN_MS * 0.8) return
     const e = this.eye(ent)
@@ -1343,10 +1707,18 @@ export class GameHost {
 
   damage(target, amount, byEid, how, kx = 0, kz = 0, ky = 0) {
     if (!target.alive || this.phase !== 'fight') return
+    const battle = this.match.stage === 'battle'
+    // Before the battle nobody can hurt anybody else (a fall is still a fall).
+    if (!battle && byEid && byEid !== target.eid) {
+      if (how !== 'void' && how !== 'lava') return
+      byEid = null
+    }
     // No friendly fire: teammates' swords, arrows and TNT don't hurt (or push) you.
     const attacker = byEid ? this.ents.get(byEid) : null
     if (attacker && attacker !== target && attacker.zone === 'match' && attacker.team === target.team) return
     const now = this.now()
+    // Armor takes its share off hits (never all of one).
+    if (ARMOR.blocks.includes(how)) amount = Math.max(1, Math.round(amount * (1 - armorPoints(target.armor) * ARMOR.perPoint)))
     target.hp -= amount
     target.lastHurtAt = now
     target.dirty = true
@@ -1355,6 +1727,7 @@ export class GameHost {
     this.toZone('spec', 'hurt', { eid: target.eid, by: byEid || 0, how, dmg: amount })
     if (kx || kz || ky) this.knock(target, kx, ky, kz)
     if (target.hp <= 0) {
+      if (!battle) return this.respawn(target)
       const killer = byEid || (target.lastHitBy && now - target.lastHitBy.at < 10000 ? target.lastHitBy.eid : null)
       this.kill(target, killer, how)
     }
@@ -1428,24 +1801,52 @@ export class GameHost {
 
   // --- Inventory --------------------------------------------------------------------------
 
-  /** Adds `n` of `id` to the hotbar (stacking first). Returns how many didn't fit. */
+  /**
+   * Puts on armor - a piece, or every piece of a set - in each slot where it beats what's
+   * worn (anything worse is left behind). Returns how many pieces went on.
+   */
+  equip(ent, id) {
+    const item = ITEMS[id]
+    let on = 0
+    for (const pid of item.set || [id]) {
+      const piece = ITEMS[pid]
+      const worn = ITEMS[ent.armor[piece.slot]]
+      if (worn && worn.armor >= piece.armor) continue
+      ent.armor[piece.slot] = pid
+      on += 1
+    }
+    if (on) {
+      ent.dirty = true
+      this.rosterDirty = true
+    }
+    return on
+  }
+
+  /** Adds `n` of `id` to the hotbar (stacking first; armor is worn instead). Returns how many didn't fit. */
   give(ent, id, n) {
     const item = ITEMS[id]
     if (!item) return n
+    if (item.kind === 'armor') return this.equip(ent, id) ? 0 : n
     const max = item.stack || 1
-    for (const slot of ent.inv) {
-      if (n <= 0) break
-      if (slot && slot.id === id && slot.n < max) {
-        const add = Math.min(max - slot.n, n)
-        slot.n += add
-        n -= add
+    if (!ent.bag) ent.bag = new Array(BAG_SIZE).fill(null)
+    // Onto stacks of it first (hotbar, then bag), then into empty slots, hotbar first.
+    for (const list of [ent.inv, ent.bag]) {
+      for (const slot of list) {
+        if (n <= 0) break
+        if (slot && slot.id === id && slot.n < max) {
+          const add = Math.min(max - slot.n, n)
+          slot.n += add
+          n -= add
+        }
       }
     }
-    for (let i = 0; i < ent.inv.length && n > 0; i += 1) {
-      if (!ent.inv[i]) {
-        const add = Math.min(max, n)
-        ent.inv[i] = { id, n: add }
-        n -= add
+    for (const list of [ent.inv, ent.bag]) {
+      for (let i = 0; i < list.length && n > 0; i += 1) {
+        if (!list[i]) {
+          const add = Math.min(max, n)
+          list[i] = { id, n: add }
+          n -= add
+        }
       }
     }
     // Swap a worse sword for a better one when the hotbar is full.
@@ -1458,6 +1859,33 @@ export class GameHost {
     }
     ent.dirty = true
     return n
+  }
+
+  /**
+   * Moves what's in slot `from` to slot `to` (0-8 the hotbar, 9-35 the bag): onto a stack
+   * of the same thing as far as it fits, else the two swap.
+   */
+  invMove(ent, from, to) {
+    const total = HOTBAR + BAG_SIZE
+    if (from === to || from < 0 || to < 0 || from >= total || to >= total) return false
+    if (!ent.bag) ent.bag = new Array(BAG_SIZE).fill(null)
+    const list = (i) => (i < HOTBAR ? ent.inv : ent.bag)
+    const at = (i) => (i < HOTBAR ? i : i - HOTBAR)
+    const a = list(from)[at(from)]
+    const b = list(to)[at(to)]
+    if (!a) return false
+    const max = ITEMS[a.id]?.stack || 1
+    if (b && b.id === a.id && b.n < max) {
+      const add = Math.min(max - b.n, a.n)
+      b.n += add
+      a.n -= add
+      if (a.n <= 0) list(from)[at(from)] = null
+    } else {
+      list(to)[at(to)] = a
+      list(from)[at(from)] = b
+    }
+    ent.dirty = true
+    return true
   }
 
   take(ent, slotIndex, n) {
@@ -1544,8 +1972,6 @@ export class GameHost {
       teamSize: m?.teamSize || 1,
       fighters: m?.fighters || 0,
       votes: this.voteCounts(),
-      mapVotes: this.mapVoteCounts(),
-      mapOptions: this.mapOptions,
       voteStage: this.phase === 'intermission' ? this.voteStage : 'mode',
       stageLeft: this.phase === 'intermission' ? Math.max(0, this.stageEnds - now) : 0,
       chosenMode: this.lockedMode,
@@ -1554,6 +1980,13 @@ export class GameHost {
       botLevel: m?.botLevel || null,
       elapsed: m && m.fightStart ? now - m.fightStart : 0,
       waitingFor: this.eligibleMembers().length,
+      // The round's stage, how long it is and how far in; the finish clock; the zone.
+      stage: m && this.phase === 'fight' ? m.stage : null,
+      stageMs: m?.stageMs || 0,
+      stageAge: m && m.stageStart ? now - m.stageStart : 0,
+      finishing: Boolean(m?.finishing),
+      finishers: m?.finishCount || 0,
+      zoneIn: m && m.zoneStart ? m.zoneStart - now : 0,
     }
   }
 
@@ -1570,7 +2003,7 @@ export class GameHost {
       for (const member of this.members.values()) {
         const ent = this.ents.get(member.eid)
         const canJoin = Boolean(ent && ent.zone !== 'match' && this.match && !this.joinBlocked(ent))
-        this.sendTo(member.cid, 'phase', { ...payload, myVote: member.vote, myMapVote: member.mapVote, myBotVote: member.botVote, afk: member.afk, canJoin })
+        this.sendTo(member.cid, 'phase', { ...payload, myVote: member.vote, myBotVote: member.botVote, afk: member.afk, canJoin })
       }
     }
     if (this.rosterDirty) {
@@ -1579,7 +2012,6 @@ export class GameHost {
         eid: e.eid,
         name: e.name,
         bot: e.bot,
-        cape: e.cape,
         sword: e.sword,
         level: e.level || 1,
         vip: Boolean(e.vip),
@@ -1588,6 +2020,7 @@ export class GameHost {
         zone: e.zone,
         alive: e.alive,
         kills: e.kills,
+        armor: e.zone === 'lobby' ? null : e.armor,
       }))
       for (const member of this.members.values()) this.sendTo(member.cid, 'roster', { list })
     }
@@ -1596,12 +2029,29 @@ export class GameHost {
       ent.dirty = false
       const effects = {}
       for (const [k, v] of Object.entries(ent.effects)) if (k !== 'burnBy' && v > now) effects[k] = v - now
-      this.sendTo(ent.cid, 'me', { hp: ent.hp, maxHp: ent.maxHp, inv: ent.inv, sel: ent.sel, effects, alive: ent.alive, zone: ent.zone, kills: ent.kills })
+      this.sendTo(ent.cid, 'me', {
+        hp: ent.hp,
+        maxHp: ent.maxHp,
+        inv: ent.inv,
+        bag: ent.bag || [],
+        sel: ent.sel,
+        effects,
+        alive: ent.alive,
+        zone: ent.zone,
+        kills: ent.kills,
+        armor: ent.armor,
+        cp: ent.cp || 0,
+        finished: ent.finished || 0,
+        lane: ent.zone === 'match' ? (ent.island ?? -1) : -1,
+      })
     }
     // Positions, every other tick (~10 Hz is plenty with interpolation; 20 Hz in a fight).
     this.snapAcc += 1
     if (this.phase !== 'fight' && this.snapAcc % 2) return
     const lists = { lobby: [], match: [] }
+    // Mobs in the round: [id, kind, x, y, z, yaw (x100), anim, hp %], for everyone watching it.
+    const mobs = []
+    if (m) for (const mob of m.mobs) mobs.push(mob.id, MOB_KINDS.indexOf(mob.kind), Math.round(mob.x * 100), Math.round(mob.y * 100), Math.round(mob.z * 100), Math.round(mob.yaw * 100), mob.anim, Math.round((mob.hp / mob.maxHp) * 100))
     for (const e of this.ents.values()) {
       const list = e.zone === 'lobby' ? lists.lobby : e.zone === 'match' && e.alive ? lists.match : null
       if (!list) continue
@@ -1612,7 +2062,7 @@ export class GameHost {
     for (const e of this.ents.values()) {
       if (!e.cid) continue
       const zone = e.zone === 'lobby' ? 'lobby' : 'match'
-      this.sendTo(e.cid, 'snap', { z: zone, e: lists[zone] })
+      this.sendTo(e.cid, 'snap', zone === 'match' ? { z: zone, e: lists[zone], m: mobs } : { z: zone, e: lists[zone] })
     }
   }
 

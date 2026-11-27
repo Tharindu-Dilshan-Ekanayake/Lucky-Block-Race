@@ -1,14 +1,17 @@
 @import 'tailwindcss';
 
 @theme {
-  --font-pixel: 'Fredoka', system-ui, 'Segoe UI', sans-serif;
+  --font-pixel: 'Pixelify Sans', system-ui, 'Segoe UI', sans-serif;
 }
 
 :root {
   color-scheme: dark;
-  font-family: 'Fredoka', system-ui, 'Segoe UI', sans-serif;
-  font-weight: 600;
-  -webkit-font-smoothing: antialiased;
+  /* The blocky look: a pixel font, square stone panels and buttons, hard text shadows. */
+  font-family: 'Pixelify Sans', system-ui, 'Segoe UI', sans-serif;
+  font-weight: 500;
+  -webkit-font-smoothing: none;
+  --stone-dither: repeating-conic-gradient(rgba(255, 255, 255, 0.035) 0 25%, transparent 0 50%) 0 0 / calc(var(--u) * 8) calc(var(--u) * 8);
+  --bevel: calc(var(--u) * 3);
   /* HUD unit: one pixel of a 1600x900 layout, scaled to the screen, floored for phones. */
   --u: clamp(0.62px, min(100vw / 1600, 100vh / 900), 1.35px);
 }
@@ -40,84 +43,82 @@ canvas {
 }
 
 /* Outlined pixel text that reads on any background. */
+/* Pixel text: white with a hard drop shadow (and a hairline edge, so it reads on bright sky). */
 .txt-o {
-  --o: max(1px, calc(var(--u) * 2));
+  --o: max(1px, calc(var(--u) * 2.5));
   color: #fff;
   text-shadow:
-    var(--o) 0 0 #1a1230,
-    calc(var(--o) * -1) 0 0 #1a1230,
-    0 var(--o) 0 #1a1230,
-    0 calc(var(--o) * -1) 0 #1a1230,
-    var(--o) var(--o) 0 #1a1230,
-    calc(var(--o) * -1) var(--o) 0 #1a1230,
-    var(--o) calc(var(--o) * -1) 0 #1a1230,
-    calc(var(--o) * -1) calc(var(--o) * -1) 0 #1a1230,
-    0 calc(var(--u) * 4) calc(var(--u) * 2) rgba(0, 0, 0, 0.35);
-  letter-spacing: 0.02em;
+    var(--o) var(--o) 0 #262626,
+    0 0 max(1px, calc(var(--u) * 1)) rgba(0, 0, 0, 0.7);
+  letter-spacing: 0.03em;
 }
 
-/* Panels: rounded glass cards. */
+/* Panels: square dark stone with a black outline, a light top-left and dark bottom-right bevel. */
 .mc-panel {
-  background: linear-gradient(180deg, rgba(46, 38, 84, 0.93), rgba(22, 18, 44, 0.93));
-  border: calc(var(--u) * 3) solid rgba(255, 255, 255, 0.14);
-  border-radius: calc(var(--u) * 18);
+  background: var(--stone-dither), linear-gradient(180deg, rgba(58, 58, 62, 0.95), rgba(34, 34, 38, 0.95));
+  border: calc(var(--u) * 3) solid #000;
+  border-radius: 0;
   box-shadow:
-    0 calc(var(--u) * 10) calc(var(--u) * 28) rgba(10, 6, 30, 0.45),
-    inset 0 calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.08);
+    inset var(--bevel) var(--bevel) 0 rgba(255, 255, 255, 0.16),
+    inset calc(var(--bevel) * -1) calc(var(--bevel) * -1) 0 rgba(0, 0, 0, 0.45),
+    0 calc(var(--u) * 6) 0 rgba(0, 0, 0, 0.35);
 }
 
-/* Buttons: rounded, glossy, with a 3D lip they press down into. --c is the colour. */
+/* Buttons: square stone blocks in their colour (--c), bevelled, black outlined; a white
+   outline on hover, the bevel flips when pressed. */
 .mc-btn {
-  --c: #4a8f2c;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.1) 46%, rgba(0, 0, 0, 0.06) 54%, rgba(0, 0, 0, 0.16) 100%),
-    var(--c);
-  border: calc(var(--u) * 3) solid rgba(16, 10, 34, 0.7);
-  border-radius: calc(var(--u) * 14);
+  --c: #7a7a7a;
+  background: var(--stone-dither), linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(0, 0, 0, 0.14)), var(--c);
+  border: calc(var(--u) * 3) solid #000;
+  border-radius: 0;
   box-shadow:
-    0 calc(var(--u) * 5) 0 rgba(16, 10, 34, 0.55),
-    0 calc(var(--u) * 8) calc(var(--u) * 14) rgba(0, 0, 0, 0.25),
-    inset 0 calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.45);
+    inset var(--bevel) var(--bevel) 0 rgba(255, 255, 255, 0.38),
+    inset calc(var(--bevel) * -1) calc(var(--bevel) * -1.3) 0 rgba(0, 0, 0, 0.38),
+    0 calc(var(--u) * 4) 0 rgba(0, 0, 0, 0.4);
   color: #fff;
   font-weight: 700;
+  text-shadow: calc(var(--u) * 2.5) calc(var(--u) * 2.5) 0 rgba(0, 0, 0, 0.55);
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
   transition:
-    transform 0.08s ease-out,
-    box-shadow 0.08s ease-out,
-    filter 0.12s;
+    transform 0.06s steps(2),
+    box-shadow 0.06s steps(2),
+    filter 0.1s;
 }
 .mc-btn:hover:not(:disabled) {
-  filter: brightness(1.12) saturate(1.05);
-  transform: translateY(calc(var(--u) * -1));
+  filter: brightness(1.12);
+  outline: calc(var(--u) * 2) solid #fff;
+  outline-offset: calc(var(--u) * -6);
 }
 .mc-btn:active:not(:disabled) {
-  transform: translateY(calc(var(--u) * 4));
+  transform: translateY(calc(var(--u) * 3));
   box-shadow:
-    0 calc(var(--u) * 1) 0 rgba(16, 10, 34, 0.55),
-    inset 0 calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.35);
+    inset var(--bevel) var(--bevel) 0 rgba(0, 0, 0, 0.35),
+    inset calc(var(--bevel) * -1) calc(var(--bevel) * -1) 0 rgba(255, 255, 255, 0.2),
+    0 calc(var(--u) * 1) 0 rgba(0, 0, 0, 0.4);
 }
 .mc-btn:disabled {
-  filter: saturate(0.2) brightness(0.7);
+  filter: saturate(0) brightness(0.6);
   cursor: default;
 }
 .mc-btn.picked {
-  outline: calc(var(--u) * 3) solid #fff;
-  outline-offset: calc(var(--u) * 2);
+  outline: calc(var(--u) * 4) solid #fff;
+  outline-offset: calc(var(--u) * 1);
   box-shadow:
-    0 0 calc(var(--u) * 18) rgba(255, 255, 255, 0.45),
-    0 calc(var(--u) * 5) 0 rgba(16, 10, 34, 0.55),
-    inset 0 calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.45);
+    0 0 0 calc(var(--u) * 7) rgba(0, 0, 0, 0.55),
+    inset var(--bevel) var(--bevel) 0 rgba(255, 255, 255, 0.38),
+    inset calc(var(--bevel) * -1) calc(var(--bevel) * -1.3) 0 rgba(0, 0, 0, 0.38);
 }
 
-/* Small rounded pills for counts and tags. */
+/* Small square tags for counts and labels. */
 .chip {
   display: inline-block;
   padding: calc(var(--u) * 2) calc(var(--u) * 10);
-  border-radius: 999px;
-  background: rgba(10, 6, 30, 0.55);
-  border: calc(var(--u) * 2) solid rgba(255, 255, 255, 0.14);
+  border-radius: 0;
+  background: rgba(0, 0, 0, 0.6);
+  border: calc(var(--u) * 2) solid #000;
+  box-shadow: inset calc(var(--u) * 2) calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.12);
   color: #fff;
   font-weight: 700;
 }
@@ -125,25 +126,27 @@ canvas {
   display: inline-block;
   margin-top: calc(var(--u) * 2);
   padding: calc(var(--u) * 1) calc(var(--u) * 10);
-  border-radius: 999px;
-  background: rgba(10, 6, 30, 0.4);
+  border-radius: 0;
+  background: rgba(0, 0, 0, 0.45);
   font-size: calc(var(--u) * 14);
   font-weight: 700;
   word-spacing: 0.2em;
 }
 
+/* Hotbar slots: sunken grey squares; the selected one gets a thick white frame. */
 .slot {
-  background: rgba(22, 18, 40, 0.72);
-  border: calc(var(--u) * 3) solid rgba(255, 255, 255, 0.14);
-  border-radius: calc(var(--u) * 10);
-  box-shadow: inset 0 calc(var(--u) * 3) calc(var(--u) * 6) rgba(0, 0, 0, 0.35);
+  background: rgba(20, 20, 22, 0.6);
+  border: calc(var(--u) * 3) solid #000;
+  border-radius: 0;
+  box-shadow:
+    inset calc(var(--u) * 3) calc(var(--u) * 3) 0 rgba(0, 0, 0, 0.5),
+    inset calc(var(--u) * -3) calc(var(--u) * -3) 0 rgba(255, 255, 255, 0.12);
 }
 .slot.sel {
   border-color: #fff;
-  background: rgba(80, 70, 120, 0.85);
-  box-shadow:
-    0 0 calc(var(--u) * 12) rgba(255, 255, 255, 0.5),
-    inset 0 calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.15);
+  background: rgba(90, 90, 96, 0.75);
+  outline: calc(var(--u) * 3) solid #000;
+  box-shadow: inset calc(var(--u) * 3) calc(var(--u) * 3) 0 rgba(255, 255, 255, 0.18);
 }
 
 
@@ -181,7 +184,7 @@ canvas {
   min-width: calc(var(--u) * 22);
   margin-right: calc(var(--u) * 3);
   padding: 0 calc(var(--u) * 4);
-  border-radius: calc(var(--u) * 6);
+  border-radius: 0;
   background: linear-gradient(#ffe36b, #e0a21b);
   color: #2a1a00;
   font-size: calc(var(--u) * 14);
@@ -335,9 +338,9 @@ canvas {
   position: relative;
   display: inline-block;
   font-size: var(--fs);
-  font-family: 'Fredoka', system-ui, sans-serif;
+  font-family: 'Pixelify Sans', system-ui, sans-serif;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.05em;
   line-height: 1.15;
   white-space: nowrap;
   color: transparent;
@@ -351,8 +354,8 @@ canvas {
 }
 .fancy::before {
   color: var(--st, #1a0f2e);
-  -webkit-text-stroke: calc(var(--fs) * 0.17) var(--st, #1a0f2e);
-  text-shadow: 0 calc(var(--fs) * 0.16) 0 rgba(0, 0, 0, 0.4);
+  -webkit-text-stroke: calc(var(--fs) * 0.12) var(--st, #1a0f2e);
+  text-shadow: calc(var(--fs) * 0.09) calc(var(--fs) * 0.09) 0 rgba(0, 0, 0, 0.55);
 }
 .fancy::after {
   background: linear-gradient(180deg, var(--f1, #ffffff) 0%, var(--f1, #ffffff) 35%, var(--f2, #ffd23b) 75%, var(--f2, #ffd23b) 100%);
@@ -432,13 +435,13 @@ canvas {
   animation: banner-in 2.4s ease-out both;
 }
 
-/* Touch buttons: round, glassy, pressed in when held. */
+/* Touch buttons: square stone blocks, pressed in when held. */
 .tbtn {
-  border-radius: 50%;
-  border: calc(var(--u) * 4) solid rgba(13, 10, 24, 0.85);
+  border-radius: 0;
+  border: calc(var(--u) * 4) solid #000;
   box-shadow:
-    inset 0 calc(var(--u) * 6) 0 rgba(255, 255, 255, 0.28),
-    inset 0 calc(var(--u) * -7) 0 rgba(0, 0, 0, 0.28),
+    inset calc(var(--u) * 5) calc(var(--u) * 5) 0 rgba(255, 255, 255, 0.28),
+    inset calc(var(--u) * -5) calc(var(--u) * -6) 0 rgba(0, 0, 0, 0.32),
     0 calc(var(--u) * 5) 0 rgba(0, 0, 0, 0.35);
   display: flex;
   flex-direction: column;
@@ -966,20 +969,20 @@ img.heart-low {
 .hotbar {
   padding: calc(var(--u) * 5);
   background: rgba(13, 10, 24, 0.42);
-  border: calc(var(--u) * 2) solid rgba(255, 255, 255, 0.1);
-  border-radius: calc(var(--u) * 16);
-  box-shadow: 0 calc(var(--u) * 6) calc(var(--u) * 16) rgba(0, 0, 0, 0.25);
+  border: calc(var(--u) * 3) solid #000;
+  border-radius: 0;
+  box-shadow: inset calc(var(--u) * 2) calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.1);
 }
 .hearts-row > :first-child {
   width: auto !important;
   padding: calc(var(--u) * 3) calc(var(--u) * 10);
-  background: rgba(13, 10, 24, 0.42);
-  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.42);
+  border-radius: 0;
 }
 @media (orientation: portrait) {
   .touch-ui {
-    /* Nine slots across the screen less a 14 px margin each side, the tray and gaps. */
-    --slot: min(52px, calc((100vw - 28px - var(--u) * 48) / 9));
+    /* Nine slots and the bag button across the screen, less a 14 px margin each side and gaps. */
+    --slot: min(52px, calc((100vw - 28px - var(--u) * 54) / 10));
   }
   .touch-ui .bottom-bar {
     padding-bottom: 10px !important;
@@ -1016,20 +1019,20 @@ img.heart-low {
   left: 50% !important;
   transform: translateX(-50%);
   bottom: 10px;
-  grid-template-columns: repeat(7, auto);
+  grid-template-columns: repeat(6, auto);
   gap: calc(var(--u) * 3);
   padding: calc(var(--u) * 5);
   background: rgba(13, 10, 24, 0.42);
-  border: calc(var(--u) * 2) solid rgba(255, 255, 255, 0.1);
-  border-radius: calc(var(--u) * 16);
-  box-shadow: 0 calc(var(--u) * 6) calc(var(--u) * 16) rgba(0, 0, 0, 0.25);
+  border: calc(var(--u) * 3) solid #000;
+  border-radius: 0;
+  box-shadow: inset calc(var(--u) * 2) calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.1);
 }
 .touch-ui .menu-btn {
   width: var(--slot);
   height: var(--slot);
   padding: 2px;
   gap: 1px;
-  border-radius: calc(var(--u) * 10);
+  border-radius: 0;
 }
 .touch-ui .menu-btn svg {
   width: calc(var(--slot) * 0.46) !important;
@@ -1070,4 +1073,11 @@ img.heart-low {
   .touch-ui .mode-blurb {
     display: none;
   }
+}
+
+/* The lobby's round bar: bottom middle on a computer; on phones the menu bar and wallet
+   own the bottom, so it sits at the top instead. */
+.touch-ui .round-bar {
+  bottom: auto !important;
+  top: calc(var(--u) * 54);
 }

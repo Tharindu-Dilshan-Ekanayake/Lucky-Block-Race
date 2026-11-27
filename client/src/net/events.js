@@ -1,4 +1,4 @@
-import { ITEMS, MODES, REWARDS } from '@shared/balance'
+import { ITEMS, LAVA, MODES, REWARDS } from '@shared/balance'
 import { MAPS } from '@shared/maps'
 
 import { sfx } from '../audio/sfx'
@@ -9,7 +9,7 @@ import { applyEdits, enterLobby, enterMatch, worldState } from '../game/world'
 import { getGame } from '../store/game'
 import { showHit } from '../ui/juice'
 import { showQuickChat } from './quickChat'
-import { applyRoster, applySnapshot, clearRemotes } from './remotes'
+import { applyMobs, applyRoster, applySnapshot, clearRemotes } from './remotes'
 import { t } from '../ui/i18n'
 
 /**
@@ -71,7 +71,35 @@ export function handleServerEvent(type, p = {}) {
       return
     case 'snap':
       applySnapshot(p.z, p.e)
+      if (p.m) applyMobs(p.m)
       return
+    case 'mobSpawn':
+      pushFx({ type: 'poof', x: p.x, y: p.y + 1, z: p.z })
+      sfx.mobRoar(p.kind, near(p.x, p.y, p.z))
+      return
+    case 'mobSwing': {
+      const mob = runtime.mobs.get(p.id)
+      if (!mob) return
+      mob.swingAt = performance.now()
+      sfx.mobAttack(mob.kind, near(mob.x, mob.y, mob.z))
+      return
+    }
+    case 'mobHurt': {
+      const mob = runtime.mobs.get(p.id)
+      if (mob) {
+        mob.hurtAt = performance.now()
+        sfx.mobHurt(mob.kind, near(mob.x, mob.y, mob.z))
+      }
+      if (p.by === runtime.eid) sfx.hit(1)
+      return
+    }
+    case 'mobGone': {
+      const kind = runtime.mobs.get(p.id)?.kind || 'brute'
+      runtime.mobs.delete(p.id)
+      pushFx({ type: 'poof', x: p.x, y: p.y + 1.2, z: p.z })
+      if (p.killed) sfx.mobDie(kind, near(p.x, p.y, p.z))
+      return
+    }
     case 'roster': {
       applyRoster(p.list)
       for (const e of p.list) warmSwords(e.sword)
@@ -82,8 +110,14 @@ export function handleServerEvent(type, p = {}) {
       return
     }
     case 'phase': {
-      const phase = { ...p, endsAt: performance.now() + p.left, stageEndsAt: performance.now() + (p.stageLeft || 0) }
+      const at = performance.now()
+      const phase = { ...p, endsAt: at + p.left, stageEndsAt: at + (p.stageLeft || 0), stageStartAt: at - (p.stageAge || 0), zoneStartAt: at + (p.zoneIn || 0) }
+      const lastStage = game.phase.stage
       game.setPhase(phase)
+      if (p.stage === 'battle' && lastStage === 'arena' && runtime.zone === 'match') {
+        sfx.go()
+        sfx.battleStart()
+      }
       runtime.lava.active = p.phase === 'fight'
       runtime.teamSize = p.teamSize || 1
       runtime.lava.mode = p.mode || 'classic'
@@ -96,7 +130,7 @@ export function handleServerEvent(type, p = {}) {
         if (p.phase === 'cages' && runtime.zone === 'match') {
           game.setResult(null)
           game.setRoundReward(null)
-          game.showToast(t('{mode} on {map}!', { mode: t(MODES[p.mode]?.name || 'Solo'), map: t(MAPS[p.map]?.name || 'the islands') }), 'info')
+          game.showToast(t('{mode} on {map}!', { mode: t(MODES[p.mode]?.name || 'Solo'), map: t(MAPS[p.map]?.name || 'the arena') }), 'info')
         }
         if (p.phase === 'intermission' && lastPhase !== 'intermission') sfx.tick()
         lastPhase = p.phase
@@ -104,8 +138,9 @@ export function handleServerEvent(type, p = {}) {
       return
     }
     case 'match':
+      runtime.mobs.clear()
       enterMatch(p)
-      runtime.lava.y = 6
+      runtime.lava.y = LAVA.startY
       // Into a round: whatever lobby screen was up goes away.
       game.closePanel()
       game.setCaseOpen(null)
@@ -150,6 +185,7 @@ export function handleServerEvent(type, p = {}) {
     }
     case 'hurt': {
       if (p.eid === runtime.eid) {
+        runtime.hurtAt = performance.now()
         sfx.hurt()
         runtime.camera.hurtTilt = 1
         runtime.camera.shake = Math.max(runtime.camera.shake, 0.25)
@@ -197,8 +233,13 @@ export function handleServerEvent(type, p = {}) {
       }
       return
     }
+    case 'finished':
+      sfx.win()
+      game.showToast(t('You finished {place}!', { place: ['1st', '2nd', '3rd'][p.place - 1] || `${p.place}th` }), 'success')
+      return
     case 'loot':
       game.setLoot(p)
+      if (p.items?.some(([id]) => ITEMS[id]?.kind === 'armor')) sfx.armorOn()
       if (p.bad) sfx.unlucky()
       else sfx.lucky(p.rare)
       if (game.tutorial === 0) game.setTutorial(1)

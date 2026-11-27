@@ -20,12 +20,6 @@ function readSettings() {
 
 let toastId = 0
 
-/** The mode or map vote is on screen (in the lobby, waiting for players or voting). */
-export function voteOnScreen(phase, zone) {
-  if (zone !== 'lobby' || phase.afk) return false
-  return phase.phase === 'waiting' || (phase.phase === 'intermission' && phase.voteStage !== 'wait')
-}
-
 export const useGame = create((set, get) => ({
   profile: createProfile('local', 'Player'),
   session: createSession(Date.now()),
@@ -40,8 +34,10 @@ export const useGame = create((set, get) => ({
   /** 'lobby' | 'match' | 'spec' */
   zone: 'lobby',
   /** Our health, hotbar and effects in a round. */
-  me: { hp: 20, maxHp: 20, inv: [], sel: 0, effects: {}, alive: false, kills: 0 },
-  /** eid -> { eid, name, bot, cape, sword, zone, alive, kills } */
+  me: { hp: 20, maxHp: 20, inv: [], sel: 0, effects: {}, alive: false, kills: 0, cp: 0, finished: 0, lane: -1 },
+  /** Lucky blocks still unbroken in your lane (the race), or null. */
+  luckyLeft: null,
+  /** eid -> { eid, name, bot, sword, zone, alive, kills } */
   roster: {},
   /** Kill feed, newest first: { id, k, v, how }. */
   feed: [],
@@ -62,9 +58,9 @@ export const useGame = create((set, get) => ({
   roundReward: null,
   /** A case being opened: { caseId, id, kind, duplicate, refund, gift }. */
   caseOpen: null,
-  /** The lobby station in reach: 'case:cape' | 'case:sword' | null. */
+  /** The lobby station in reach: 'case:sword' | null. */
   prompt: null,
-  /** First-round tutorial step: 0 break a lucky block, 1 select blocks, 2 bridge to the middle, 3 done. */
+  /** First-round tutorial step: 0 break a lucky block, 1 hold blocks, 2 finish the race, 3 a hit, 4 the edge, 5 done. */
   tutorial: 0,
   pointerLocked: false,
   panel: null,
@@ -81,6 +77,9 @@ export const useGame = create((set, get) => ({
   setZone: (zone) => set({ zone }),
   setMe: (me) => set({ me }),
   setRoster: (roster) => set({ roster }),
+  setLuckyLeft: (luckyLeft) => {
+    if (get().luckyLeft !== luckyLeft) set({ luckyLeft })
+  },
   setPrompt: (prompt) => {
     if (get().prompt !== prompt) set({ prompt })
   },

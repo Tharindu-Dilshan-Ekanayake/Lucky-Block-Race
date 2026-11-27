@@ -23,6 +23,20 @@ const TIERS = {
   blaze: ['#ff7a1a', '#ffe14d', '#b3200e', '#3a1405'],
 }
 
+/** Armor colours per tier: [base, highlight, shadow]. */
+const ARMOR_TIERS = {
+  iron: ['#d5d9de', '#ffffff', '#8e949b'],
+  diamond: ['#45dbe6', '#c8fbff', '#24898f'],
+  lucky: ['#ffcb1f', '#fff3a6', '#c7860a'],
+}
+/** Armor shapes, 12 wide: x = base, o = highlight (the last row is shaded). A set shows its chestplate. */
+const ARMOR_SHAPES = {
+  head: ['..oooooooo..', '.oxxxxxxxxx.', '.xxxxxxxxxx.', '.xxx....xxx.', '.xx......xx.', '.xx......xx.'],
+  chest: ['.ooo....ooo.', 'oxxxx..xxxxx', 'xxxxxxxxxxxx', 'xxxxxxxxxxxx', '.xxxxxxxxxx.', '..xxxxxxxx..', '..xxxxxxxx..', '..xxxxxxxx..', '..xxxxxxxx..', '..xxxxxxxx..'],
+  legs: ['..oooooooo..', '..xxxxxxxx..', '..xxxxxxxx..', '..xxx..xxx..', '..xxx..xxx..', '..xxx..xxx..', '..xxx..xxx..', '..xxx..xxx..', '..xxx..xxx..'],
+  feet: ['..oo....oo..', '..xx....xx..', '..xx....xx..', '.xxx....xxx.', 'xxxx....xxxx', 'xxxx....xxxx'],
+}
+
 const hex = (h) => {
   const n = parseInt(h.slice(1), 16)
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
@@ -132,6 +146,20 @@ const SPRITES = {
     const rows = ['..xx...xx..', '.xxxx.xxxx.', 'xxoxxxxxxxx', 'xoxxxxxxxxx', 'xxxxxxxxxxx', '.xxxxxxxxx.', '..xxxxxxx..', '...xxxxx...', '....xxx....', '.....x.....']
     rows.forEach((row, y) => [...row].forEach((ch, x) => ch !== '.' && put(x + 2, y + 3, ch === 'o' ? '#ffd0d8' : y > 5 ? '#b3122c' : '#ff2f55')))
   },
+  armor: (px, opts) => {
+    const { put } = painters(px)
+    const [base, light, shadow] = (ARMOR_TIERS[opts.tier] || ARMOR_TIERS.iron).map(hex)
+    const shape = ARMOR_SHAPES[opts.slot] || ARMOR_SHAPES.chest
+    const top = Math.floor((S - shape.length) / 2)
+    shape.forEach((row, y) =>
+      [...row].forEach((ch, x) => {
+        if (ch === '.') return
+        put(x + 2, y + top, ch === 'o' ? light : y === shape.length - 1 ? shadow : base)
+      }),
+    )
+    // A whole set: a sparkle in the corner.
+    if (opts.slot === 'all') for (const [x, y] of [[13, 1], [12, 2], [14, 2], [13, 3], [13, 2]]) put(x, y, '#ffffff')
+  },
   fist: () => {},
 }
 
@@ -143,7 +171,7 @@ function spriteFor(id, skin = 'classic') {
   if (spriteCache.has(key)) return spriteCache.get(key)
   const px = grid()
   const draw = SPRITES[item?.icon] || SPRITES.fist
-  draw(px, { tier: item?.tier, colors: item?.kind === 'sword' && skin !== 'classic' ? SWORD_SKINS[skin]?.colors : null, color: item?.color })
+  draw(px, { tier: item?.tier, slot: item?.slot, colors: item?.kind === 'sword' && skin !== 'classic' ? SWORD_SKINS[skin]?.colors : null, color: item?.color })
   spriteCache.set(key, px)
   return px
 }
@@ -205,7 +233,6 @@ function drawIsoBlock(ctx, blockId) {
   ctx.restore()
 }
 
-/** A cape or other cosmetic preview: drawn by its own module; re-exported for one import. */
 export { SPRITES }
 
 // --- 3D models ----------------------------------------------------------------------------

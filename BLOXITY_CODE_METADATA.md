@@ -5,23 +5,42 @@ hasScore: true
 
 # Lucky Sky Brawl: Boxity integration
 
-A block-world battle royale on floating islands. Everyone starts in a glass cage above
-their own island; when the cages open you break your Lucky Blocks for random items
-(swords, bows, potions, TNT, warp pearls, blocks - or an unlucky surprise), build a
-bridge to the middle island where the Mega Lucky Blocks are, and fight. The lava sea
-below rises through the round. Last one standing wins. The room votes whether bots fill the empty islands (no votes:
-no bots; a lone player always gets bots), and once every real player is out the round
-ends. Between
-rounds the room votes in two steps: first the mode (Solo free-for-all, 4 Teams 2v2v2v2,
-3 Teams 3v3v2, 2 Teams 4v4, Max Luck, Lava Rush) with the bots (none / Easy / Normal /
-Hard), then the map: six of the twelve maps (Sunny Meadow, Frosty Peaks, Candy Clouds,
-Dune Isles, Sky Castle, Ember Isles, Autumn Woods, Marble Temple, Jungle Ruins, Mushroom Grove, Tropical
-Bay, Brick Town) are offered each round, never the last one played -
-and the round starts. Each step ends as soon as everyone has voted. Players who arrive
-mid-round can spectate or join it, taking over a bot (or a free island). In team modes
+Lucky Block Race: a block-world race and battle over the sea, in two stages. **Race:**
+everyone starts in a glass cage floating over their own rainbow lane; when the cages
+open you drop in and run it, breaking the Lucky Blocks in your way for random items
+(swords, bows, armor, potions, TNT, warp pearls, blocks - or an unlucky surprise), past
+five checkpoints to the finish portal. The first finisher starts a 45 s clock for
+everyone else; falling before the battle just sends you back to your last checkpoint,
+and nobody can hurt anybody yet. Only real players race; mobs climb out of the blocks
+as often as good loot does. **Battle:** when the race clock runs out everyone goes
+straight into a glass cage round the arena (with 5 bonus hearts), and bots join to make
+it a fight of four (none once four people are in the room); the cages open, a pink zone closes in and hurts anyone outside it,
+and the last one (or team) standing wins. The room can vote NO BOTS (a lone player
+always gets bots), and once every real player is out the round ends. Players arriving
+mid-round can WATCH it, or join on a free lane while the race is young. Armor (iron and diamond pieces, and rarely whole Diamond or Lucky sets, from lucky blocks) is
+worn, not carried, and takes a share off hits; the full Lucky set also heals. It isn't
+drawn on the body: only its protection shows, as a shield bar above the hearts. What
+doesn't fit the 9-slot hotbar goes into a 27-slot bag (E, or the ••• button by the
+hotbar), where stacks can be moved between the bag and the hotbar. Controls: WASD move,
+Space jump, Shift sprint, C crouch, E bag. In the battle, bots build walls of cover and
+towers block by block. Unlucky
+blocks can also let out a Brute (a slow, tough stone giant) or a pair of spiders (quick
+and weak) that chase you down your lane - beat them or outrun them. Up to 8 players a
+room. The lobby is a small plaza right in front of the start of the lanes (the whole
+course is in view: a gold runway, case stalls, the leaderboard, showcase pedestals, a
+fountain); when the round starts everyone is in a glass cage floating over their own
+lane and drops in as the cages open. A countdown runs at the bottom of the lobby with
+PLAYING / AFK and MODES. Then the room votes on the mode (Solo free-for-all,
+2 Teams, Max Luck, Speed Run) and the bots (none / Easy /
+Normal / Hard) in the mode picker, which opens by itself when the vote starts, and the
+round starts. The arena's theme is one of twelve (Sunny Meadow, Frosty Peaks, Candy
+Clouds, Dune Isles, Sky Castle, Ember Isles, Autumn Woods, Marble Temple, Jungle Ruins,
+Mushroom Grove, Tropical Bay, Brick Town), at random and never the last one played. The
+vote ends as soon as everyone has voted. Players who arrive
+mid-round can spectate or join it, taking over a bot (or a free lane) while the race is young. In team modes
 players are dealt evenly across the teams; there is no friendly fire and the whole
-winning team wins. Cases unlock capes and
-sword skins with the cash you earn.
+winning team wins. Cases unlock sword skins with the cash you earn (there are no
+capes).
 
 Progression: rounds give XP (playing, kills, lucky blocks, placement, wins); every level
 pays cash and every fifth a free case. Three daily quests per player pay cash and XP the
@@ -63,7 +82,7 @@ the pod the buyer plays on. Unknown skus are answered 400 so Boxity refunds them
 | `cash_small` | +1,500 cash                                    |
 | `cash_big`   | +8,000 cash                                    |
 | `vip`        | x2 cash from every round (permanent)           |
-| `starter`    | Flame Cape + Inferno sword skin + 1,000 cash   |
+| `starter`    | Inferno sword skin + 1,500 cash                |
 
 ## Rewarded ads
 
@@ -86,9 +105,10 @@ body parts, hats / hair / masks / back items / accessories, body proportions, or
 own uploaded character (`characterId`). The client sends `look { equipped, proportions }`
 when it joins and whenever the outfit changes; the host cleans it (small objects of short
 strings and numbers) and shares it in the roster, so every client dresses everyone the
-same. Bots wear the base body. Each avatar is posed in code for walking, sprinting,
-sneaking, jumping, sword swings and looking up and down, carries the held item in its
-right hand and the equipped cape on its back. Until an avatar has loaded (or if its
+same. Bots wear the base body. Each avatar is posed in code: breathing and glancing
+around when standing, a bouncing walk, a leaning sprint, crouching, jumping, a sword slash
+with a wind-up and follow-through, a flinch when hit, and looking up and down; it carries
+the held item in its right hand. Capes are not shown in the game. Until an avatar has loaded (or if its
 assets fail), a blocky stand-in is drawn. The nearest 4 / 10 / 12 characters (LOW /
 MEDIUM / HIGH) are avatars; anyone further away is a blocky figure.
 

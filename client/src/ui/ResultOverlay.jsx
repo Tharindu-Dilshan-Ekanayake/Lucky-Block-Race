@@ -13,6 +13,9 @@ const HOW = {
   tnt: 'Blown up by TNT',
   lightning: 'Struck by lightning',
   burn: 'You burned up',
+  zone: 'The zone got you',
+  brute: 'Slain by a Brute',
+  spider: 'Bitten by spiders',
 }
 
 /**

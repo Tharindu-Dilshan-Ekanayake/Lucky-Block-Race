@@ -1,13 +1,12 @@
-import { MODES, ROUND } from '@shared/balance'
+import { MODES, stageTiming } from '@shared/balance'
 import { MAPS } from '@shared/maps'
 
-import { actions } from '../net/actions'
-import { useGame, voteOnScreen } from '../store/game'
+import { useGame } from '../store/game'
 import { formatClock, u, useNow } from './format'
-import { Button, Fancy } from './kit'
+import { Fancy } from './kit'
 import { BigCount, BottomBar, Crosshair, LootPopup, Objective, SpectateBar, TeamChip } from './hud/Round'
 import { LevelUpBanner, Toasts, TopRight } from './hud/Corner'
-import { LobbyMenu, PlayerCount, StationPrompt, VoteCards, Wallet, WelcomeGift } from './hud/Lobby'
+import { LobbyMenu, PlayerCount, RoundBar, StationPrompt, Wallet, WelcomeGift } from './hud/Lobby'
 import { t } from './i18n'
 
 /**
@@ -34,6 +33,7 @@ export default function HUD() {
       {zone === 'lobby' && (
         <>
           <LobbyMenu />
+          <RoundBar />
           <Wallet />
           <StationPrompt />
           <WelcomeGift />
@@ -47,9 +47,13 @@ export default function HUD() {
   )
 }
 
+const PLACES = ['1st', '2nd', '3rd']
+
 function TopCenter() {
   const phase = useGame((s) => s.phase)
   const zone = useGame((s) => s.zone)
+  const finished = useGame((s) => s.me.finished)
+  const luckyLeft = useGame((s) => s.luckyLeft)
   const now = useNow(250)
   const left = Math.max(0, phase.endsAt - now)
 
@@ -63,18 +67,24 @@ function TopCenter() {
       sub = MODES[phase.mode]?.name ? `${t(MODES[phase.mode].name)} · ${t(MAPS[phase.map]?.name || '')}` : null
     } else if (phase.phase === 'fight') {
       const teams = phase.teamSize > 1
-      parts = [[`${teams ? phase.teamsLeft : phase.alive}`, true], [teams ? t('TEAMS LEFT') : t('PLAYERS LEFT')], [formatClock(left), true]]
-      bar = left / ROUND.fightMs
+      const clock = formatClock(left)
+      bar = phase.stageMs ? left / phase.stageMs : null
+      if (phase.stage === 'race') {
+        parts = [[phase.finishing ? t('FINISH THE RUN') : t('RACE ENDS IN')], [clock, true]]
+        if (finished) sub = t('You finished {place}! Wait on the plaza for the fight', { place: PLACES[finished - 1] || `${finished}th` })
+        else if (luckyLeft !== null) sub = t('{n} lucky blocks left', { n: luckyLeft })
+      } else if (phase.stage === 'arena') {
+        parts = [[t('FIGHT IN')], [clock, true]]
+        sub = t('Last one standing wins!')
+      } else {
+        const zoneIn = phase.zoneStartAt - now
+        parts = zoneIn > 0 ? [[t('ZONE CLOSES IN')], [formatClock(zoneIn), true]] : [[t('ZONE CLOSING')], [clock, true]]
+        if (zoneIn > 0) bar = zoneIn / Math.max(1, stageTiming(phase.mode, 'zoneDelayMs'))
+        sub = teams ? t('{n} teams left', { n: phase.teamsLeft }) : t('{n} players alive', { n: phase.alive })
+      }
     } else if (phase.phase === 'ended') parts = [[t('ROUND OVER')]]
-  } else if (phase.phase === 'intermission') {
-    const stage = { mode: 'PICK THE MODE', map: 'PICK THE MAP' }[phase.voteStage] || 'ROUND STARTS IN'
-    parts = [[t(stage)], [formatClock(left), true]]
-  } else if (phase.phase === 'waiting') {
-    parts = [[phase.afk ? t('YOU ARE AFK') : t('WAITING FOR PLAYERS...')]]
-    sub = phase.afk ? t('Turn AFK off to join the next round') : null
-  } else {
-    parts = [[t('ROUND IN PROGRESS ·')], [`${phase.alive}`, true], [t('LEFT')]]
   }
+  // In the lobby the round bar at the bottom says when the next round starts.
 
   return (
     <div className="top-center absolute left-1/2 flex -translate-x-1/2 flex-col items-center" style={{ top: u(12), gap: u(8) }}>
@@ -99,19 +109,6 @@ function TopCenter() {
       )}
       {zone !== 'lobby' && phase.teamSize > 1 && (phase.phase === 'cages' || phase.phase === 'fight') && <TeamChip />}
       {zone === 'lobby' && <PlayerCount />}
-      {voteOnScreen(phase, zone) && <VoteCards phase={phase} />}
-      {zone === 'lobby' && (phase.phase === 'cages' || phase.phase === 'fight') && (
-        <div className="pointer-events-auto flex" style={{ gap: u(10) }}>
-          {phase.canJoin && (
-            <Button color="#3fae4a" style={{ padding: `${u(8)} ${u(26)}`, fontSize: u(22) }} onClick={() => actions.joinRound()}>
-              {t('JOIN ROUND')}
-            </Button>
-          )}
-          <Button color="#3a6fd8" style={{ padding: `${u(8)} ${u(26)}`, fontSize: u(22) }} onClick={() => actions.spectate()}>
-            {t('SPECTATE')}
-          </Button>
-        </div>
-      )}
     </div>
   )
 }

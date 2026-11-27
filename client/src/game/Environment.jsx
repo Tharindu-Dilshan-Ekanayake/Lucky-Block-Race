@@ -6,6 +6,8 @@ import {
   BoxGeometry,
   CanvasTexture,
   Color,
+  CylinderGeometry,
+  DoubleSide,
   EdgesGeometry,
   Float32BufferAttribute,
   Group,
@@ -14,17 +16,21 @@ import {
   LineSegments,
   Mesh,
   MeshBasicMaterial,
+  NearestFilter,
   Object3D,
   PlaneGeometry,
+  RepeatWrapping,
   SphereGeometry,
   Sprite,
   SpriteMaterial,
   SRGBColorSpace,
 } from 'three'
 
+import { LAVA, zoneRadius } from '@shared/balance'
+import { ARENA, MATCH_SIZE, TRACK_Y } from '@shared/maps'
 import { mulberry32 } from '@shared/rng'
 
-import { useGame } from '../store/game'
+import { getGame, useGame } from '../store/game'
 import { useQuality } from '../store/quality'
 import { makeCrackTexture, makeLiquidTexture } from './art/atlas'
 import { runtime } from './runtime'
@@ -32,7 +38,7 @@ import { worldState } from './world'
 
 /**
  * The sky (a gradient dome that follows the camera, with the sun), drifting block clouds,
- * the lava sea of a round (or the lobby's water far below), floating embers / pollen,
+ * the sea far below, drifting pollen,
  * and the outline + cracks on the block you're aiming at.
  */
 
@@ -197,13 +203,13 @@ export function Sky() {
 }
 
 /**
- * The lava sea in a round (rising with the clock), water far under the lobby. Each is a
- * base layer plus, from MEDIUM up, a second brighter layer drifting the other way on
- * top, so the surface churns (lava) or glints (water).
+ * The sea: far under the race course in a round, far under the lobby otherwise. A base
+ * layer plus, from MEDIUM up, a brighter layer drifting the other way on top, so the
+ * surface glints.
  */
 export function Liquid() {
   const shimmer = useQuality((s) => s.settings.particles)
-  const { lava, lavaGlow, water, waterGlint } = useMemo(() => {
+  const { water, waterGlint } = useMemo(() => {
     const geo = new PlaneGeometry(700, 700)
     geo.rotateX(-Math.PI / 2)
     const tex = (kind, repeat) => {
@@ -211,73 +217,111 @@ export function Liquid() {
       t.repeat.set(repeat, repeat)
       return t
     }
-    const l = new Mesh(geo, new MeshBasicMaterial({ map: tex('lava', 140) }))
-    const lg = new Mesh(geo, new MeshBasicMaterial({ map: tex('lavaGlow', 90), transparent: true, blending: AdditiveBlending, depthWrite: false, opacity: 0.7 }))
     const w = new Mesh(geo, new MeshBasicMaterial({ map: tex('water', 160), transparent: true, opacity: 0.94 }))
     const wg = new Mesh(geo, new MeshBasicMaterial({ map: tex('waterGlint', 110), transparent: true, blending: AdditiveBlending, depthWrite: false, opacity: 0.55 }))
-    l.position.set(56, 6, 56)
-    lg.position.set(56, 6.06, 56)
-    w.position.set(36, 4, 36)
-    wg.position.set(36, 4.05, 36)
-    return { lava: l, lavaGlow: lg, water: w, waterGlint: wg }
+    return { water: w, waterGlint: wg }
   }, [])
 
   useFrame((_, dt) => {
     const inMatch = worldState.kind === 'match'
-    lava.visible = inMatch
-    lavaGlow.visible = inMatch && shimmer
-    water.visible = !inMatch
-    waterGlint.visible = !inMatch && shimmer
+    waterGlint.visible = shimmer
+    // Centred under the course (the lobby shares its layout), at sea level.
+    const x = MATCH_SIZE.x / 2
+    const z = MATCH_SIZE.z / 2
+    const y = inMatch ? runtime.lava.y : LAVA.startY
+    water.position.set(x, y, z)
+    waterGlint.position.set(x, y + 0.05, z)
     const scroll = (mesh, sx, sz) => {
       const o = mesh.material.map.offset
       o.x = (o.x + dt * sx) % 1
       o.y = (o.y + dt * sz) % 1
     }
-    scroll(lava, 0.02, 0.012)
-    if (lavaGlow.visible) {
-      scroll(lavaGlow, -0.013, 0.021)
-      lavaGlow.material.opacity = 0.55 + Math.sin(performance.now() / 700) * 0.15
-    }
     scroll(water, 0.01, 0.004)
     if (waterGlint.visible) scroll(waterGlint, -0.008, 0.011)
-    if (inMatch) {
-      lava.position.y = runtime.lava.y - 0.08
-      lavaGlow.position.y = runtime.lava.y - 0.02
-    }
   })
 
   useEffect(
     () => () => {
-      lava.geometry.dispose()
-      for (const m of [lava, lavaGlow, water, waterGlint]) {
+      water.geometry.dispose()
+      for (const m of [water, waterGlint]) {
         m.material.map.dispose()
         m.material.dispose()
       }
     },
-    [lava, lavaGlow, water, waterGlint],
+    [water, waterGlint],
   )
 
   return (
     <>
-      <primitive object={lava} />
-      <primitive object={lavaGlow} />
       <primitive object={water} />
       <primitive object={waterGlint} />
     </>
   )
 }
 
+/**
+ * The battle's closing zone: a pink see-through wall round the arena's middle that
+ * shrinks with the zone (balance.zoneRadius). One open cylinder, one draw call, hidden
+ * outside the battle. Gameplay, so it shows on every quality preset.
+ */
+export function ZoneWall() {
+  const mesh = useMemo(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 64
+    canvas.height = 64
+    const g = canvas.getContext('2d')
+    g.fillStyle = 'rgba(255, 60, 200, 0.32)'
+    g.fillRect(0, 0, 64, 64)
+    g.fillStyle = 'rgba(255, 175, 240, 0.9)'
+    for (let i = 0; i < 64; i += 16) {
+      g.fillRect(i, 0, 2, 64)
+      g.fillRect(0, i, 64, 2)
+    }
+    const tex = new CanvasTexture(canvas)
+    tex.wrapS = RepeatWrapping
+    tex.wrapT = RepeatWrapping
+    tex.repeat.set(48, 6)
+    tex.magFilter = NearestFilter
+    tex.colorSpace = SRGBColorSpace
+    const m = new Mesh(new CylinderGeometry(1, 1, 24, 48, 1, true), new MeshBasicMaterial({ map: tex, transparent: true, side: DoubleSide, depthWrite: false }))
+    m.position.set(ARENA.x, TRACK_Y + 12, ARENA.z)
+    m.visible = false
+    return m
+  }, [])
+
+  useEffect(
+    () => () => {
+      mesh.geometry.dispose()
+      mesh.material.map.dispose()
+      mesh.material.dispose()
+    },
+    [mesh],
+  )
+
+  useFrame(() => {
+    const phase = getGame().phase
+    const show = worldState.kind === 'match' && phase.phase === 'fight' && phase.stage === 'battle'
+    mesh.visible = show
+    if (!show) return
+    const now = performance.now()
+    const r = zoneRadius(now - phase.zoneStartAt, phase.mode)
+    mesh.scale.set(r, 1, r)
+    mesh.material.map.offset.y = (now / 6000) % 1
+  })
+
+  return <primitive object={mesh} />
+}
+
 const MAX_MOTES = 80
 const _mote = new Object3D()
 
 /**
- * Floating motes around you: embers rising off the lava in a round, drifting pollen in
- * the lobby. MEDIUM and HIGH only (one instanced mesh, positions from a fixed pool).
+ * Floating motes around you: drifting pollen, in the lobby and in a round. MEDIUM and HIGH only (one instanced mesh, positions from a fixed pool).
  */
 export function Motes() {
   const enabled = useQuality((s) => s.settings.particles)
   const { mesh, motes } = useMemo(() => {
-    const m = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial({ color: '#ffffff', transparent: true, blending: AdditiveBlending, depthWrite: false }), MAX_MOTES)
+    const m = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial({ color: '#fff6c8', transparent: true, blending: AdditiveBlending, depthWrite: false }), MAX_MOTES)
     m.frustumCulled = false
     const rng = mulberry32(11)
     const list = Array.from({ length: MAX_MOTES }, () => ({ ox: rng() * 60 - 30, oz: rng() * 60 - 30, h: rng(), speed: 0.3 + rng() * 0.7, phase: rng() * 6.3, size: 0.05 + rng() * 0.07 }))
@@ -296,16 +340,14 @@ export function Motes() {
     mesh.visible = enabled
     if (!enabled) return
     const t = performance.now() / 1000
-    const inMatch = worldState.kind === 'match'
-    mesh.material.color.set(inMatch ? '#ff8a2a' : '#fff6c8')
     const cx = camera.position.x
     const cz = camera.position.z
-    const base = inMatch ? runtime.lava.y : camera.position.y - 6
-    const span = inMatch ? 28 : 14
+    const base = camera.position.y - 6
+    const span = 14
     for (let i = 0; i < MAX_MOTES; i += 1) {
       const m = motes[i]
       // Each rises through its band and wraps; the field repeats around the camera.
-      const h = (m.h + t * m.speed * (inMatch ? 0.05 : 0.015)) % 1
+      const h = (m.h + t * m.speed * 0.015) % 1
       const x = cx + ((((m.ox + Math.sin(t * 0.4 + m.phase) * 2 - cx) % 60) + 90) % 60) - 30
       const z = cz + ((((m.oz + Math.cos(t * 0.3 + m.phase) * 2 - cz) % 60) + 90) % 60) - 30
       _mote.position.set(x, base + h * span, z)

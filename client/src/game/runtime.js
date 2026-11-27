@@ -78,6 +78,8 @@ export const runtime = {
   dig: { key: -1, x: 0, y: 0, z: 0, progress: 0 },
   /** Our own swing (ms timestamp), for the first-person arm and the attack cooldown. */
   swingAt: 0,
+  /** When you were last hit (performance.now), for your avatar's flinch. */
+  hurtAt: 0,
   attackAt: 0,
   /** Holding right click with a bow: when the pull started (0 = not pulling). */
   bowPullAt: 0,
@@ -86,11 +88,13 @@ export const runtime = {
 
   /** Other players and bots: eid -> remote (see net/remotes.js). */
   remotes: new Map(),
+  /** Mobs in the round (net/remotes.js applyMobs): id -> { x, y, z, yaw, anim, hp, ... }. */
+  mobs: new Map(),
   /** Who we watch while spectating. */
   spectate: { eid: 0 },
 
-  /** The lava: `fightStart` (performance.now() of the fight's start) drives its height. */
-  lava: { y: 6, fightStart: 0, mode: 'classic', active: false },
+  /** The sea under the course (the island game's lava, same name): its height. */
+  lava: { y: 8, fightStart: 0, mode: 'classic', active: false },
 
   /** Mirror of our own hotbar and health for frame loops (the store has the same). */
   me: { inv: [], sel: 0, hp: 20, maxHp: 20, alive: false, effects: {}, effectsAt: 0 },

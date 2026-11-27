@@ -1,0 +1,7 @@
+Sound effects in this folder: public domain (CC0 1.0), from OpenGameArt.org.
+They were trimmed, normalised and converted to mono MP3 for the game.
+
+- "100 CC0 SFX" by rubberduck - https://opengameart.org/content/100-cc0-sfx
+- "100 CC0 SFX #2" by rubberduck - https://opengameart.org/content/100-cc0-sfx-2
+- "80 CC0 creature SFX" by rubberduck - https://opengameart.org/content/80-cc0-creature-sfx
+- "RPG Sound Pack" by artisticdude - https://opengameart.org/content/rpg-sound-pack
