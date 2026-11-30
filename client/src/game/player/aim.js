@@ -4,6 +4,7 @@ import { cellOverlapsBody, PLAYER } from '@shared/physics'
 import { B, BLOCKS, raycastVoxels, rayBox, stopsAim } from '@shared/voxel'
 
 import { runtime } from '../runtime'
+import { hitHelpTarget } from './aimAssist'
 
 /** What the crosshair is on, and where a held block would go (the ghost box), bridging included. */
 
@@ -50,6 +51,16 @@ export function aim(world, ex, ey, ez, dx, dy, dz, target) {
       target.kind = 'mob'
       target.mobId = mob.id
       target.dist = t
+    }
+  }
+  // Touch aim help: a swing just off an enemy in reach (in sight) still lands on them.
+  if (target.kind !== 'ent' && target.kind !== 'mob') {
+    const help = hitHelpTarget(world, ex, ey, ez, dx, dy, dz)
+    if (help) {
+      target.kind = help.kind
+      if (help.kind === 'ent') target.eid = help.eid
+      else target.mobId = help.mobId
+      target.dist = help.dist
     }
   }
 }

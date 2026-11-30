@@ -6,6 +6,8 @@ import {
   BOT_LEVEL_IDS,
   BOT_LEVELS,
   BOT_NAMES,
+  BUILD,
+  FUN,
   breakSeconds,
   MAX_MOBS,
   MOB_FROM_BLOCK,
@@ -31,14 +33,18 @@ import {
   REACH,
   ROUND,
   rollLucky,
+  LOBBY_POP,
+  RACE,
+  raceMedal,
+  STARS,
   stageTiming,
   TNT,
-  zoneRadius,
+  zoneRadiusAt,
 } from './balance.js'
 import { createBrain, thinkBot } from './bots.js'
-import { ARENA, ARENA_OUTER, generateLobby, generateMatch, ISLAND_TOP, LANE_END, laneAt, laneMidX, MAP_IDS, MATCH_SIZE, PLAZA_Z0, sameLane, SPAWN_Z, TRACK_Y } from './maps.js'
+import { ARENA, ARENA_OUTER, generateLobby, generateMatch, ISLAND_TOP, LANE_END, LANE_W, laneAt, laneMidX, laneX0, MAP_IDS, MATCH_SIZE, PLAZA_Z0, sameLane, SPAWN_Z, TRACK_Y } from './maps.js'
 import { checkMove, createMoveState, resetMoveState } from './movecheck.js'
-import { cellOverlapsBody, createBody, PLAYER, stepBody } from './physics.js'
+import { boxBlocked, cellOverlapsBody, createBody, freeSpot, PLAYER, stepBody } from './physics.js'
 import { B, BLOCKS, blockKey, isLucky, isSolidBlock, raycastVoxels, rayBox } from './voxel.js'
 
 /**
@@ -62,6 +68,7 @@ import { B, BLOCKS, blockKey, isLucky, isSolidBlock, raycastVoxels, rayBox } fro
  */
 
 import { ANIMS, ITEM_IDS } from './protocol.js'
+import { mulberry32 } from './rng.js'
 
 export { ANIMS, ITEM_IDS }
 const SIM_HZ = 20
@@ -86,15 +93,25 @@ export class GameHost {
    * @param {() => number} [o.now]
    * @param {() => number} [o.random]
    */
-  constructor({ send, onReward = () => {}, onAnalytics = () => {}, now = () => Date.now(), random = Math.random, log = (msg) => console.warn(msg) }) {
+  constructor({ send, onReward = () => {}, onStar = () => {}, onAnalytics = () => {}, now = () => Date.now(), random = Math.random, log = (msg) => console.warn(msg) }) {
     this.sendTo = send
     /** Anonymous gameplay events (no names or ids): 'round', 'player_round', 'leave', 'tutorial'. */
     this.onAnalytics = onAnalytics
     this.log = log
     this.onReward = onReward
+    /** `(cid, n, max)`: someone picked up a lucky star in the lobby, their `n`th of `max` this round. */
+    this.onStar = onStar
+    /** Lucky stars in the lobby by id: `{ id, x, y, z }` (feet level). */
+    this.stars = new Map()
+    this.starSeq = 1
+    this.starAt = 0
+    // Their own dice: where stars land never shifts the rounds' luck (`random` stays as it was).
+    this.starRandom = mulberry32(0x5717a2)
     this.now = now
     this.random = random
     this.lobby = generateLobby()
+    /** The lobby's lucky blocks popped right now: key -> { x, y, z, at (when it's back) }. */
+    this.lobbyPops = new Map()
     /** cid -> { cid, eid, name, afk, vote } */
     this.members = new Map()
     /** eid -> entity (players and bots) */
@@ -113,6 +130,13 @@ export class GameHost {
     this.phaseDirty = true
     this.phaseSentAt = 0
     this.snapAcc = 0
+    /** Set when the server is shutting down (a deploy): no new round starts in this room. */
+    this.draining = false
+  }
+
+  /** Is a round being played right now (in the cages, racing, fighting, or its result on screen)? */
+  roundOn() {
+    return this.phase === 'cages' || this.phase === 'fight' || this.phase === 'ended'
   }
 
   // --- Members ------------------------------------------------------------------------
@@ -121,10 +145,12 @@ export class GameHost {
     const eid = this.nextEid++
     const member = { cid, eid, name, afk: false, vote: null, botVote: null, joinedAt: this.now(), rounds: 0, tutorial: 0 }
     this.members.set(cid, member)
-    const ent = this.makeEnt(eid, name, { cid, sword: look.sword, level: look.level || 1, vip: Boolean(look.vip) })
+    const ent = this.makeEnt(eid, name, { cid, sword: look.sword, level: look.level || 1, vip: Boolean(look.vip), title: look.title || null, trail: look.trail || null })
     this.toLobby(ent, false)
     this.ents.set(eid, ent)
     this.sendTo(cid, 'hello', { eid })
+    this.sendLobbyPops(ent)
+    this.sendStars(ent)
     if (this.match && (this.phase === 'cages' || this.phase === 'fight')) this.sendTo(cid, 'toast', { text: 'A round is on: press WATCH to see it, or wait for the next one', kind: 'info' })
     this.rosterDirty = true
     this.phaseDirty = true
@@ -162,6 +188,9 @@ export class GameHost {
     if (look.sword) ent.sword = look.sword
     if (Number.isFinite(look.level)) ent.level = look.level
     if (typeof look.vip === 'boolean') ent.vip = look.vip
+    // The title worn and the trail run with (the session only sends earned ones).
+    if ('title' in look) ent.title = typeof look.title === 'string' ? look.title : null
+    if ('trail' in look) ent.trail = typeof look.trail === 'string' ? look.trail : null
     this.rosterDirty = true
   }
 
@@ -176,7 +205,6 @@ export class GameHost {
       cid: null,
       bot: false,
       name,
-      sword: 'classic',
       zone: 'lobby',
       x: 0,
       y: 0,
@@ -385,7 +413,8 @@ export class GameHost {
   }
 
   maybeStartIntermission(ms = ROUND.intermissionMs) {
-    if (this.phase !== 'waiting') return
+    // Shutting down (a deploy): the round on now is the last one here.
+    if (this.phase !== 'waiting' || this.draining) return
     if (!this.eligibleMembers().length) return
     // The countdown first (shorter if `ms` asks for less), then the mode vote.
     const wait = Math.max(0, ms - ROUND.modeVoteMs)
@@ -439,6 +468,8 @@ export class GameHost {
     } else if (this.phase === 'waiting') {
       this.maybeStartIntermission()
     }
+    if (this.lobbyPops.size) this.tickLobbyPops(now)
+    this.tickStars(now)
 
     this.flush(dt, now)
   }
@@ -548,6 +579,7 @@ export class GameHost {
       ent.sel = 0
       ent.effects = {}
       ent.kills = 0
+      ent.mobs = 0
       ent.lucky = 0
       ent.placed = 0
       ent.diedHow = null
@@ -583,7 +615,8 @@ export class GameHost {
     const m = this.match
     if (!m || (this.phase !== 'cages' && this.phase !== 'fight')) return 'No round to join'
     if (ent.zone === 'match' || ent.playedRound === m) return 'You already played this round'
-    if (this.phase === 'fight' && (m.stage !== 'race' || m.finishing || this.phaseEnds - this.now() < 40_000)) return 'Too late to join this round'
+    // Any time the race still has a little way to go - even once someone has finished.
+    if (this.phase === 'fight' && (m.stage !== 'race' || this.phaseEnds - this.now() < RACE.lateJoinMs)) return 'Too late to join this round'
     const bot = [...this.ents.values()].some((e) => e.bot && e.alive && e.zone === 'match')
     if (!bot && this.freeIslands().length === 0) return 'This round is full'
     return null
@@ -617,6 +650,7 @@ export class GameHost {
     ent.rewarded = null
     ent.pendingReward = false
     ent.kills = 0
+    ent.mobs = 0
     ent.lucky = 0
     ent.placed = 0
     ent.diedHow = null
@@ -647,6 +681,8 @@ export class GameHost {
       }
       ent.island = island
       this.resetRacer(ent)
+      // A late runner's medal counts from their own start.
+      ent.raceStartAt = this.phase === 'fight' && m.stage === 'race' ? this.now() : 0
       ent.maxHp = ROUND.hp + (MODES[m.mode].hpBonus || 0)
       ent.hp = ent.maxHp
       ent.inv = new Array(HOTBAR).fill(null)
@@ -773,6 +809,9 @@ export class GameHost {
     ent.cp = 0
     ent.finished = 0
     ent.lastZoneAt = 0
+    ent.raceStartAt = 0
+    ent.raceMs = 0
+    ent.medal = null
   }
 
   startStage(stage, ms) {
@@ -879,9 +918,12 @@ export class GameHost {
     m.finishCount += 1
     ent.finished = m.finishCount
     ent.dirty = true
+    // The run's time (from your own start, if you joined late) and its medal.
+    ent.raceMs = now - (ent.raceStartAt || m.stageStart)
+    ent.medal = raceMedal(ent.raceMs)
     const nth = ['1st', '2nd', '3rd'][m.finishCount - 1] || `${m.finishCount}th`
     this.toMatchViewers('toast', { text: `${ent.name} has completed the run! (${nth})`, kind: m.finishCount === 1 ? 'success' : 'info' })
-    if (ent.cid) this.sendTo(ent.cid, 'finished', { place: m.finishCount })
+    if (ent.cid) this.sendTo(ent.cid, 'finished', { place: m.finishCount, ms: ent.raceMs, medal: ent.medal })
     // The first one through starts the clock on everyone else.
     if (!m.finishing) {
       m.finishing = true
@@ -990,15 +1032,43 @@ export class GameHost {
       }
     }
     m.zoneStart = this.now() + stageTiming(m.mode, 'zoneDelayMs')
+    m.zoneMs = stageTiming(m.mode, 'zoneMs')
+    m.zoneFrom = BATTLE.zoneStartR
+    m.finalDuel = false
+    m.startTeams = this.aliveTeams().size
     this.startStage('battle', BATTLE.ms)
     this.checkWin()
+  }
+
+  /**
+   * Down to the last two sides in the battle (from more): the final duel. The zone closes
+   * fast from where it is and the clock has a minute at most, so whoever is already out
+   * doesn't wait long for the end.
+   */
+  maybeFinalDuel() {
+    const m = this.match
+    if (!m || this.phase !== 'fight' || m.stage !== 'battle' || m.finalDuel || (m.startTeams || 0) <= 2 || this.aliveTeams().size !== 2) return
+    const now = this.now()
+    m.finalDuel = true
+    const closing = now >= m.zoneStart
+    const r = closing ? zoneRadiusAt(m, now) : (m.zoneFrom ?? BATTLE.zoneStartR)
+    const left = closing ? m.zoneStart + m.zoneMs - now : Infinity
+    m.zoneFrom = r
+    m.zoneStart = now
+    m.zoneMs = Math.max(1000, Math.min(BATTLE.finalZoneMs, left))
+    if (this.phaseEnds - now > BATTLE.finalMs) {
+      this.phaseEnds = now + BATTLE.finalMs
+      m.stageMs = this.phaseEnds - m.stageStart
+    }
+    this.toMatchViewers('toast', { text: 'FINAL DUEL! The zone is closing fast!', kind: 'info' })
+    this.phaseDirty = true
   }
 
   /** Once the zone is closing, outside it you take damage every second. */
   tickZone(now) {
     const m = this.match
     if (now < m.zoneStart) return
-    const r = zoneRadius(now - m.zoneStart, m.mode)
+    const r = zoneRadiusAt(m, now)
     for (const e of this.aliveFighters()) {
       if (Math.hypot(e.x - ARENA.x, e.z - ARENA.z) <= r || now - e.lastZoneAt < BATTLE.zoneTickMs) continue
       e.lastZoneAt = now
@@ -1020,13 +1090,18 @@ export class GameHost {
       this.unlucky(ent, 'lightning', x, y, z)
       return
     }
+    let spawned = 0
     for (let k = 0; k < count; k += 1) {
-      const mx = x + 0.5 + (count > 1 ? (k - (count - 1) / 2) * 1.2 : 0)
-      const mz = z + 0.5
-      const mob = { id: m.nextMob++, kind, hp: stats.hp, maxHp: stats.hp, body: createBody(mx, y, mz), x: mx, y, z: mz, yaw: ent.yaw + Math.PI, anim: 0, target: ent.eid, lastAttackAt: now - stats.attackMs + stats.firstSwingMs, bornAt: now }
+      // Its own size, somewhere it fits: never born half inside a wall.
+      const spot = freeSpot(m.world, x + 0.5 + (count > 1 ? (k - (count - 1) / 2) * 1.2 : 0), y, z + 0.5, stats.halfW, stats.height)
+      if (!spot) continue
+      const mob = { id: m.nextMob++, kind, hp: stats.hp, maxHp: stats.hp, body: createBody(spot.x, spot.y, spot.z, stats.halfW, stats.height), x: spot.x, y: spot.y, z: spot.z, yaw: ent.yaw + Math.PI, anim: 0, target: ent.eid, lastAttackAt: now - stats.attackMs + stats.firstSwingMs, bornAt: now }
       m.mobs.push(mob)
-      this.toMatchViewers('mobSpawn', { id: mob.id, kind, x: mx, y, z: mz })
+      this.toMatchViewers('mobSpawn', { id: mob.id, kind, x: spot.x, y: spot.y, z: spot.z })
+      spawned += 1
     }
+    // Nowhere big enough for one (a low tunnel): lightning instead.
+    if (!spawned) this.unlucky(ent, 'lightning', x, y, z)
   }
 
   /** Mobs chase someone racing in their lane and hit when close; they leave after a while. */
@@ -1066,6 +1141,38 @@ export class GameHost {
           this.damage(t, stats.damage, null, mob.kind, (dx / d) * stats.knock, (dz / d) * stats.knock, 5)
         }
       }
+      // Side by side, not melted into one: mobs step away from each other where they overlap.
+      let awayX = 0
+      let awayZ = 0
+      for (const other of m.mobs) {
+        if (other === mob) continue
+        const ox = b.x - other.body.x
+        const oz = b.z - other.body.z
+        const min = b.hw + other.body.hw
+        const od = Math.hypot(ox, oz)
+        if (od >= min || Math.abs(b.y - other.body.y) > 1.5) continue
+        const k = (min - od) / min
+        awayX += od > 1e-3 ? (ox / od) * k : mob.id > other.id ? k : -k
+        awayZ += od > 1e-3 ? (oz / od) * k : 0
+      }
+      if (awayX || awayZ) {
+        input.moveX += awayX * 1.5
+        input.moveZ += awayZ * 1.5
+        const len = Math.hypot(input.moveX, input.moveZ)
+        if (len > 1) {
+          input.moveX /= len
+          input.moveZ /= len
+        }
+      }
+      // A block built into it (or anything else): out to the nearest spot it fits.
+      if (boxBlocked(m.world, b.x, b.y, b.z, b.hw, b.h)) {
+        const spot = freeSpot(m.world, b.x, b.y, b.z, b.hw, b.h)
+        if (spot) {
+          b.x = spot.x
+          b.y = spot.y
+          b.z = spot.z
+        }
+      }
       stepBody(m.world, b, input, dt, stats.speed, 1)
       mob.x = b.x
       mob.y = b.y
@@ -1079,6 +1186,7 @@ export class GameHost {
   removeMob(index, killer) {
     const m = this.match
     const mob = m.mobs.splice(index, 1)[0]
+    if (killer) killer.mobs = (killer.mobs || 0) + 1
     this.toMatchViewers('mobGone', { id: mob.id, x: mob.x, y: mob.y, z: mob.z, killed: Boolean(killer) })
     if (killer?.cid) this.sendTo(killer.cid, 'toast', { text: `${MOBS[mob.kind].name} defeated!`, kind: 'success' })
   }
@@ -1104,14 +1212,17 @@ export class GameHost {
     const item = ITEMS[this.heldItem(ent)] || ITEMS.fist
     let dmg = item.kind === 'sword' || item.kind === 'tool' ? item.dmg : 1
     if (ent.effects.strength > now) dmg += EFFECTS.strength.dmgAdd
-    const dx = mob.x - ent.x
-    const dz = mob.z - ent.z
-    const len = Math.hypot(dx, dz) || 1
-    mob.body.pushX += (dx / len) * 3
-    mob.body.pushZ += (dz / len) * 3
-    mob.hp -= dmg
     this.toZone('match', 'swing', { eid: ent.eid }, ent.cid)
-    this.toMatchViewers('mobHurt', { id: mob.id, by: ent.eid, dmg })
+    this.hurtMob(mob, dmg, ent, mob.x - ent.x, mob.z - ent.z, 3)
+  }
+
+  /** `dmg` to a mob from `ent` (a sword, an arrow), pushed along (dirX, dirZ); at 0 it's beaten. */
+  hurtMob(mob, dmg, ent, dirX, dirZ, push) {
+    const len = Math.hypot(dirX, dirZ) || 1
+    mob.body.pushX += (dirX / len) * push
+    mob.body.pushZ += (dirZ / len) * push
+    mob.hp -= dmg
+    this.toMatchViewers('mobHurt', { id: mob.id, by: ent?.eid ?? null, dmg })
     if (mob.hp <= 0) this.removeMob(this.match.mobs.indexOf(mob), ent)
   }
 
@@ -1227,7 +1338,107 @@ export class GameHost {
     const r = this.random() * 3
     // Facing the lanes and the whole race ahead.
     this.teleport(ent, s.x + Math.cos(a) * r, s.y, s.z + Math.sin(a) * r, s.yaw ?? 0)
-    if (announce && ent.cid) this.sendTo(ent.cid, 'lobby', {})
+    if (announce && ent.cid) {
+      this.sendTo(ent.cid, 'lobby', {})
+      this.sendLobbyPops(ent)
+      this.sendStars(ent)
+    }
+  }
+
+  // --- Lucky stars in the lobby -------------------------------------------------------------
+
+  /** The lobby's lucky stars, for someone arriving there. */
+  sendStars(ent) {
+    if (ent.cid) this.sendTo(ent.cid, 'stars', { list: [...this.stars.values()].map((s) => [s.id, s.x, s.y, s.z]) })
+  }
+
+  /**
+   * While anyone waits in the lobby, gold stars sit about the village paths (STARS): a new
+   * one every few seconds up to the most at once, picked up by running into it - up to
+   * `perRound` a round each (past that you run straight through them, leaving them for
+   * others). Nobody in the lobby: no stars.
+   */
+  tickStars(now) {
+    const spots = this.lobby.starSpots
+    if (!spots?.length) return
+    let anyone = false
+    for (const e of this.ents.values()) {
+      if (e.zone !== 'lobby' || !e.cid) continue
+      anyone = true
+      if (!this.stars.size) break
+      if (e.starRound !== this.match) {
+        e.starRound = this.match
+        e.stars = 0
+      }
+      if (e.stars >= STARS.perRound) continue
+      for (const star of this.stars.values()) {
+        if (Math.abs(e.y - star.y) > 1.6 || Math.hypot(e.x - star.x, e.z - star.z) > STARS.reach) continue
+        this.stars.delete(star.id)
+        e.stars += 1
+        this.toZone('lobby', 'starGot', { id: star.id, by: e.eid })
+        this.onStar(e.cid, e.stars, STARS.perRound)
+        break
+      }
+    }
+    if (!anyone) {
+      this.stars.clear()
+      return
+    }
+    if (this.stars.size >= STARS.max || now < this.starAt) return
+    this.starAt = now + STARS.everyMs
+    // Somewhere free: not on top of another star or of someone.
+    for (let tries = 0; tries < 12; tries += 1) {
+      const s = spots[Math.floor(this.starRandom() * spots.length)]
+      let clear = true
+      for (const o of this.stars.values()) if (Math.hypot(o.x - s.x, o.z - s.z) < 3) clear = false
+      for (const e of this.ents.values()) if (e.zone === 'lobby' && Math.hypot(e.x - s.x, e.z - s.z) < 2.5) clear = false
+      if (!clear) continue
+      const star = { id: this.starSeq++, x: s.x, y: s.y, z: s.z }
+      this.stars.set(star.id, star)
+      this.toZone('lobby', 'star', { id: star.id, x: star.x, y: star.y, z: star.z })
+      return
+    }
+  }
+
+  // --- Lucky blocks in the lobby ----------------------------------------------------------
+
+  /** Which of the lobby's lucky blocks are popped right now, for someone arriving there. */
+  sendLobbyPops(ent) {
+    if (ent.cid) this.sendTo(ent.cid, 'lobbyPops', { off: [...this.lobbyPops.values()].map((p) => [p.x, p.y, p.z]) })
+  }
+
+  /**
+   * A lucky block in the lobby, popped while waiting for a round: no loot (there's nothing
+   * to carry in the lobby), just the burst and sometimes a harmless surprise - and it's back
+   * a few seconds later. Anything else in the lobby stays as it is.
+   */
+  popLobbyLucky(ent, x, y, z) {
+    const now = this.now()
+    const key = blockKey(x, y, z)
+    if (this.lobbyPops.has(key) || !this.lobby.practice?.some((p) => p.x === x && p.y === y && p.z === z)) return
+    if (now - (ent.popAt || 0) < LOBBY_POP.cooldownMs || !this.inReach(ent, x, y, z)) return
+    ent.popAt = now
+    this.lobby.world.set(x, y, z, B.AIR)
+    this.lobbyPops.set(key, { x, y, z, at: now + LOBBY_POP.respawnMs })
+    const roll = this.random()
+    const fun = roll < 0.25 ? 'giant' : roll < 0.6 ? 'confetti' : null
+    this.toZone('lobby', 'lobbyPop', { x, y, z, on: false, by: ent.eid, fun })
+    if (fun === 'giant') this.toZone('lobby', 'giant', { eid: ent.eid, ms: LOBBY_POP.giantMs })
+  }
+
+  /** Popped lobby blocks come back - once nobody is standing where they go. */
+  tickLobbyPops(now) {
+    for (const [key, p] of this.lobbyPops) {
+      if (now < p.at) continue
+      const inTheWay = [...this.ents.values()].some((e) => e.zone === 'lobby' && Math.abs(e.x - (p.x + 0.5)) < 0.9 && Math.abs(e.z - (p.z + 0.5)) < 0.9 && e.y < p.y + 1 && e.y + 1.8 > p.y)
+      if (inTheWay) {
+        p.at = now + 1000
+        continue
+      }
+      this.lobby.world.set(p.x, p.y, p.z, B.LUCKY)
+      this.lobbyPops.delete(key)
+      this.toZone('lobby', 'lobbyPop', { x: p.x, y: p.y, z: p.z, on: true })
+    }
   }
 
   /** An analytics event; never lets a failing sink break the game. */
@@ -1267,6 +1478,9 @@ export class GameHost {
       fighters: this.match.fighters,
       win: placement === 1,
       mode: this.match.mode,
+      medal: ent.medal || null,
+      raceMs: ent.raceMs || 0,
+      mobs: ent.mobs || 0,
     })
   }
 
@@ -1356,6 +1570,7 @@ export class GameHost {
   }
 
   onBreak(ent, x, y, z) {
+    if (ent.zone === 'lobby') return this.popLobbyLucky(ent, x, y, z)
     const m = this.match
     if (!this.canAct(ent)) return this.reject(ent, x, y, z)
     const id = m.world.get(x, y, z)
@@ -1397,12 +1612,16 @@ export class GameHost {
     const got = []
     let text = ''
     let bad = null
+    let fun = null
     for (let r = 0; r < mode.rolls; r += 1) {
       const entry = rollLucky(this.random, rare)
       if (!text) text = entry.text
       if (entry.bad) {
         bad = entry.bad
         this.unlucky(ent, entry.bad, x, y, z)
+      } else if (entry.fun) {
+        fun = entry.fun
+        this.funSurprise(ent, entry.fun)
       } else {
         for (const [item, n] of entry.give) {
           this.give(ent, item, n)
@@ -1419,8 +1638,42 @@ export class GameHost {
       if (ent.cid) this.sendTo(ent.cid, 'toast', { text: spiders ? 'Spiders! Fight them off!' : 'Uh oh... a Brute!', kind: 'error' })
     }
     ent.dirty = true
-    if (ent.cid) this.sendTo(ent.cid, 'loot', { x, y, z, text, items: got, rare, bad })
+    if (ent.cid) this.sendTo(ent.cid, 'loot', { x, y, z, text, items: got, rare, bad, fun })
     this.toMatchViewers('pop', { x, y, z, rare, bad: Boolean(bad) })
+  }
+
+  /**
+   * A fun surprise (FUN): 'rocket' - a big push on down your lane; 'giant' - a few seconds
+   * twice as big (everyone sees it); 'gel' - the floor ahead of you in your lane turns to
+   * bounce gel.
+   */
+  funSurprise(ent, kind) {
+    const now = this.now()
+    if (kind === 'rocket') {
+      // Down the lane towards the finish (in the arena: the way you face).
+      const race = laneAt(ent.x, ent.z) >= 0
+      const fx = race ? 0 : -Math.sin(ent.yaw)
+      const fz = race ? 1 : -Math.cos(ent.yaw)
+      this.knock(ent, fx * FUN.rocketForward, FUN.rocketUp, fz * FUN.rocketForward)
+      ent.tpGrace = Math.max(ent.tpGrace, now + FUN.rocketGraceMs)
+    } else if (kind === 'giant') {
+      ent.effects.giant = now + FUN.giantMs
+      ent.dirty = true
+      this.toMatchViewers('giant', { eid: ent.eid, ms: FUN.giantMs })
+    } else if (kind === 'gel') {
+      const lane = laneAt(ent.x, ent.z)
+      if (lane < 0) return
+      const x0 = laneX0(lane) + 1
+      const z0 = Math.floor(ent.z)
+      const w = this.match.world
+      for (let z = z0; z < z0 + FUN.gelRows; z += 1) {
+        for (let x = x0; x < x0 + LANE_W; x += 1) {
+          const id = w.get(x, TRACK_Y, z)
+          // Only plain lane floor (not the checkpoint strips, pads or gaps).
+          if (BLOCKS[id]?.name?.endsWith(' Lane')) this.setBlock(x, TRACK_Y, z, B.GEL)
+        }
+      }
+    }
   }
 
   unlucky(ent, kind, x, y, z) {
@@ -1463,7 +1716,15 @@ export class GameHost {
     for (const e of this.ents.values()) {
       if (e.zone === 'match' && e.alive && cellOverlapsBody(x, y, z, e.x, e.y, e.z, PLAYER.halfW - 0.05, PLAYER.height - 0.05)) return false
     }
-    return true
+    return !this.cellHasMob(x, y, z)
+  }
+
+  /** Is a mob standing in block cell (x, y, z)? (Nothing is built into one.) */
+  cellHasMob(x, y, z) {
+    for (const mob of this.match.mobs || []) {
+      if (cellOverlapsBody(x, y, z, mob.body.x, mob.body.y, mob.body.z, mob.body.hw - 0.05, mob.body.h - 0.05)) return true
+    }
+    return false
   }
 
   placeBlock(ent, x, y, z) {
@@ -1560,7 +1821,7 @@ export class GameHost {
       target.effects.burnBy = ent.eid
     }
     this.toZone('match', 'swing', { eid: ent.eid }, ent.cid)
-    this.damage(target, dmg, ent.eid, 'melee', (dx / len) * 6.5 * sprintBonus, (dz / len) * 6.5 * sprintBonus, 6.2)
+    this.damage(target, dmg, ent.eid, 'melee', (dx / len) * 7.3 * sprintBonus, (dz / len) * 7.3 * sprintBonus, 6.6)
   }
 
   onUse(ent, p) {
@@ -1599,7 +1860,23 @@ export class GameHost {
         break
       }
       case 'throw':
-        this.shoot(ent, slot.id === 'pearl' ? 'pearl' : 'snowball', dir, PROJECTILES[slot.id === 'pearl' ? 'pearl' : 'snowball'].speed, item.dmg, item.knock || 0)
+        if (item.bridge) {
+          const p = this.shoot(ent, 'bridge', dir, PROJECTILES.bridge.speed, 0, 0)
+          if (!p) return false
+          // The bridge goes at the level you stand on, three wide, along the throw.
+          const h = Math.hypot(p.vx, p.vz) || 1
+          p.bridgeY = Math.floor(ent.y - 0.01)
+          p.bridgeBlock = item.block
+          p.sideX = -p.vz / h
+          p.sideZ = p.vx / h
+          p.built = 0
+          p.lastCell = -1
+        } else {
+          this.shoot(ent, slot.id === 'pearl' ? 'pearl' : 'snowball', dir, PROJECTILES[slot.id === 'pearl' ? 'pearl' : 'snowball'].speed, item.dmg, item.knock || 0)
+        }
+        break
+      case 'build':
+        if (!this.buildItem(ent, item)) return false
         break
       default:
         return false
@@ -1622,7 +1899,7 @@ export class GameHost {
 
   shoot(ent, kind, dir, speed, dmg, knock) {
     const m = this.match
-    if (m.projs.length > 64) return
+    if (m.projs.length > 64) return null
     const len = Math.hypot(dir[0], dir[1], dir[2]) || 1
     const e = this.eye(ent)
     const p = {
@@ -1641,6 +1918,95 @@ export class GameHost {
     }
     m.projs.push(p)
     this.toMatchViewers('proj', { id: p.id, kind, owner: p.owner, x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz })
+    return p
+  }
+
+  /**
+   * The Bridge Orb's bridge: under each stretch of its flight, the cell at the thrower's
+   * level and one either side - in their lane (or the arena), never inside anyone.
+   */
+  bridgeUnder(p, sx, sz) {
+    const owner = this.ents.get(p.owner)
+    const steps = Math.max(1, Math.ceil(Math.hypot(sx, sz) / 0.5))
+    for (let k = 0; k <= steps && p.built < BUILD.bridgeMax; k += 1) {
+      const cx = Math.floor(p.x + (sx * k) / steps)
+      const cz = Math.floor(p.z + (sz * k) / steps)
+      const cell = cx * 4096 + cz
+      if (cell === p.lastCell) continue
+      p.lastCell = cell
+      p.built += 1
+      for (const side of [0, -1, 1]) {
+        const x = Math.floor(cx + 0.5 + p.sideX * side)
+        const z = Math.floor(cz + 0.5 + p.sideZ * side)
+        if (owner && !sameLane(owner.x, owner.z, x + 0.5, z + 0.5)) continue
+        this.buildCell(x, p.bridgeY, z, p.bridgeBlock)
+      }
+    }
+  }
+
+  /** Puts `id` in an empty cell someone may build in (no neighbour needed), not inside anyone. */
+  buildCell(x, y, z, id) {
+    const w = this.match.world
+    if (!this.canEdit(x, z) || !w.inBounds(x, y, z) || y < 1 || y >= w.sy - 1) return false
+    const here = w.get(x, y, z)
+    if (here !== B.AIR && BLOCKS[here].render !== 'cross') return false
+    for (const e of this.ents.values()) {
+      if (e.zone === 'match' && e.alive && cellOverlapsBody(x, y, z, e.x, e.y, e.z, PLAYER.halfW - 0.05, PLAYER.height - 0.05)) return false
+    }
+    if (this.cellHasMob(x, y, z)) return false
+    this.setBlock(x, y, z, id)
+    this.match.stats.placed += 1
+    return true
+  }
+
+  /**
+   * One-tap building (`item.build`): 'wall' - a wall three wide and three high a couple
+   * of blocks in front of you, square to the way you face; 'tower' - lifts you on a
+   * column with a small platform and a low rim on top. Returns whether anything was built
+   * (only then is the item used up).
+   */
+  buildItem(ent, item) {
+    const id = item.block
+    const feet = Math.floor(ent.y + 0.01)
+    let built = 0
+    if (item.build === 'wall') {
+      const fx = -Math.sin(ent.yaw)
+      const fz = -Math.cos(ent.yaw)
+      const ax = Math.abs(fx) > Math.abs(fz) ? Math.sign(fx) : 0
+      const az = ax ? 0 : Math.sign(fz) || -1
+      const cx = Math.floor(ent.x + ax * BUILD.wallAhead)
+      const cz = Math.floor(ent.z + az * BUILD.wallAhead)
+      const half = Math.floor(BUILD.wallWide / 2)
+      for (let h = 0; h < BUILD.wallHigh; h += 1) {
+        for (let k = -half; k <= half; k += 1) {
+          const x = cx + (ax ? 0 : k)
+          const z = cz + (ax ? k : 0)
+          if (!sameLane(ent.x, ent.z, x + 0.5, z + 0.5)) continue
+          if (this.buildCell(x, feet + h, z, id)) built += 1
+        }
+      }
+    } else if (item.build === 'tower') {
+      const x = Math.floor(ent.x)
+      const z = Math.floor(ent.z)
+      const w = this.match.world
+      if (!this.canEdit(x, z)) return false
+      // As tall as the space above allows (room for you on top), at least two.
+      let high = 0
+      while (high < BUILD.towerHigh && !w.isSolid(x, feet + high + 2, z) && !w.isSolid(x, feet + high + 1, z)) high += 1
+      if (high < 2) return false
+      this.teleport(ent, x + 0.5, feet + high, z + 0.5)
+      for (let h = 0; h < high; h += 1) if (this.buildCell(x, feet + h, z, id)) built += 1
+      for (let dx = -1; dx <= 1; dx += 1) {
+        for (let dz = -1; dz <= 1; dz += 1) {
+          if (!dx && !dz) continue
+          if (!sameLane(ent.x, ent.z, x + dx + 0.5, z + dz + 0.5)) continue
+          if (this.buildCell(x + dx, feet + high - 1, z + dz, id)) built += 1
+          if (this.buildCell(x + dx, feet + high, z + dz, id)) built += 1
+        }
+      }
+    }
+    if (built) this.toWatchers(ent, 'swing', { eid: ent.eid })
+    return built > 0
   }
 
   tickProjectiles(dt) {
@@ -1654,18 +2020,33 @@ export class GameHost {
       const sy = p.vy * dt
       const sz = p.vz * dt
       const segLen = Math.hypot(sx, sy, sz)
+      if (p.kind === 'bridge') this.bridgeUnder(p, sx, sz)
       let best = null
       const hit = raycastVoxels(m.world, p.x, p.y, p.z, sx, sy, sz, segLen, isSolidBlock)
       if (hit) best = { t: hit.dist, block: hit }
       const s = spec.size / 2
       for (const e of this.ents.values()) {
-        if (e.zone !== 'match' || !e.alive || e.eid === p.owner) continue
+        if (p.kind === 'bridge' || e.zone !== 'match' || !e.alive || e.eid === p.owner) continue
         const t = rayBox(
           p.x, p.y, p.z, sx / segLen, sy / segLen, sz / segLen,
           e.x - PLAYER.halfW - s, e.y - s, e.z - PLAYER.halfW - s,
           e.x + PLAYER.halfW + s, e.y + PLAYER.height + s, e.z + PLAYER.halfW + s,
         )
         if (t >= 0 && t <= segLen && (!best || t < best.t)) best = { t, ent: e }
+      }
+      // Mobs too (an arrow in the race), at their own size - in the shooter's lane, as for a sword.
+      const shooter = p.dmg > 0 && p.kind !== 'bridge' && p.kind !== 'pearl' ? this.ents.get(p.owner) : null
+      if (shooter) {
+        for (const mob of m.mobs) {
+          if (!sameLane(shooter.x, shooter.z, mob.x, mob.z)) continue
+          const { halfW, height } = MOBS[mob.kind]
+          const t = rayBox(
+            p.x, p.y, p.z, sx / segLen, sy / segLen, sz / segLen,
+            mob.x - halfW - s, mob.y - s, mob.z - halfW - s,
+            mob.x + halfW + s, mob.y + height + s, mob.z + halfW + s,
+          )
+          if (t >= 0 && t <= segLen && (!best || t < best.t)) best = { t, mob }
+        }
       }
       if (best || p.age > spec.life || p.y < -10) {
         const t = best ? best.t : segLen
@@ -1680,6 +2061,7 @@ export class GameHost {
           const k = p.knock + 2.5
           this.damage(best.ent, p.dmg, p.owner, p.kind, (p.vx / len) * k, (p.vz / len) * k, p.knock ? 5.5 : 3)
         }
+        if (best?.mob && m.mobs.includes(best.mob)) this.hurtMob(best.mob, p.dmg, owner, p.vx, p.vz, 2 + p.knock)
         if (p.kind === 'pearl' && owner?.alive && owner.zone === 'match' && (best || p.age > spec.life)) {
           let tx = hx
           let ty = hy
@@ -1796,6 +2178,7 @@ export class GameHost {
         }
       }
     }
+    this.maybeFinalDuel()
     this.checkWin(target)
   }
 
@@ -1987,6 +2370,10 @@ export class GameHost {
       finishing: Boolean(m?.finishing),
       finishers: m?.finishCount || 0,
       zoneIn: m && m.zoneStart ? m.zoneStart - now : 0,
+      // The zone's schedule (see zoneRadiusAt): a final duel restarts it smaller and faster.
+      zoneMs: m?.zoneMs || 0,
+      zoneFrom: m?.zoneFrom ?? null,
+      finalDuel: Boolean(m?.finalDuel),
     }
   }
 
@@ -2015,6 +2402,8 @@ export class GameHost {
         sword: e.sword,
         level: e.level || 1,
         vip: Boolean(e.vip),
+        title: e.title || null,
+        trail: e.trail || null,
         look: e.look || '',
         team: e.zone === 'lobby' ? -1 : e.team ?? -1,
         zone: e.zone,

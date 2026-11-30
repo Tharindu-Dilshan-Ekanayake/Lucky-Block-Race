@@ -1,4 +1,4 @@
-# Lucky Sky Brawl - client
+# Lucky Block Race - client
 
 React + react-three-fiber. Everything you see is generated in code at start-up (block
 textures, item models, capes, sounds), so there are no model or texture downloads.

@@ -5,6 +5,7 @@ import {
   BoxGeometry,
   Color,
   DynamicDrawUsage,
+  Float32BufferAttribute,
   Group,
   InstancedMesh,
   Mesh,
@@ -19,6 +20,7 @@ import { isLucky, isSolidBlock } from '@shared/voxel'
 import { getQuality } from '../store/quality'
 import { blockColor } from './art/atlas'
 import { itemModel } from './art/items'
+import { flushInstances } from './instances'
 import { runtime } from './runtime'
 import { worldState } from './world'
 
@@ -26,7 +28,8 @@ import { worldState } from './world'
  * Short-lived effects, all pooled (fixed-size instanced meshes, nothing allocated while
  * playing): block chips, lucky-block bursts, hit sparks, explosions, lit TNT, lightning,
  * thrown things and arrows, and the sparkle over lucky blocks. Particles and sparkles
- * are skipped on the LOW preset.
+ * are skipped on the LOW preset; the chunks (a broken block popping away, a lucky block's
+ * shell bursting) show on every preset - one draw call, a handful of cubes.
  */
 
 const MAX_PARTICLES = 220
@@ -36,6 +39,7 @@ const MAX_BOOMS = 4
 const MAX_SPARKLES = 96
 const MAX_POPS = 12
 const POP_S = 0.22
+const MAX_CHUNKS = 40
 
 let vignette = null
 let lastVignette = -1
@@ -51,6 +55,8 @@ function makeParticles() {
 export default function Effects() {
   const pools = useMemo(() => {
     const group = new Group()
+    // Never moves: no matrix work for it (or, through it, its children) every frame.
+    group.matrixAutoUpdate = false
     const cube = new BoxGeometry(1, 1, 1)
     const particles = new InstancedMesh(cube, new MeshBasicMaterial({ color: '#ffffff' }), MAX_PARTICLES)
     particles.instanceMatrix.setUsage(DynamicDrawUsage)
@@ -82,9 +88,22 @@ export default function Effects() {
     pops.frustumCulled = false
     pops.count = 0
     group.add(pops)
+    // Chunks: shaded cubes in the block's colour (bright top, darker sides and underside).
+    const chunkGeo = new BoxGeometry(1, 1, 1)
+    const shade = [0.82, 0.82, 1, 0.55, 0.7, 0.7]
+    const shades = []
+    for (let f = 0; f < 6; f += 1) for (let v = 0; v < 4; v += 1) shades.push(shade[f], shade[f], shade[f])
+    chunkGeo.setAttribute('color', new Float32BufferAttribute(shades, 3))
+    const chunks = new InstancedMesh(chunkGeo, new MeshBasicMaterial({ vertexColors: true }), MAX_CHUNKS)
+    chunks.instanceMatrix.setUsage(DynamicDrawUsage)
+    chunks.frustumCulled = false
+    chunks.count = 0
+    group.add(chunks)
     const bolt = new Mesh(new BoxGeometry(0.35, 60, 0.35), new MeshBasicMaterial({ color: '#e8f4ff', transparent: true, blending: AdditiveBlending, depthWrite: false }))
     bolt.visible = false
     group.add(particles, sparkles, tnt, bolt)
+    // The pools never move (their instances carry the positions): no matrix work for them.
+    for (const pool of [particles, sparkles, tnt, pops, chunks]) pool.matrixAutoUpdate = false
     return {
       group,
       particles,
@@ -103,6 +122,9 @@ export default function Effects() {
       pops,
       popState: Array.from({ length: MAX_POPS }, () => ({ t: 0, x: 0, y: 0, z: 0 })),
       nextPop: 0,
+      chunks,
+      chunkState: Array.from({ length: MAX_CHUNKS }, () => ({ t: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, s: 1, spin: 0, r: 1, g: 1, b: 1, grav: 0, pop: true })),
+      nextChunk: 0,
     }
   }, [])
 
@@ -117,6 +139,8 @@ export default function Effects() {
       pools.particles.material.dispose()
       pools.sparkles.material.dispose()
       pools.pops.material.dispose()
+      pools.chunks.geometry.dispose()
+      pools.chunks.material.dispose()
       for (const m of pools.projMeshes) m.material.dispose()
       for (const m of pools.booms) {
         m.geometry.dispose()
@@ -154,13 +178,45 @@ export default function Effects() {
       }
     }
 
+    // A chunk: `pop` ones shrink away where they are; the others fly, spin and fall.
+    const chunk = (x, y, z, color, size, vx, vy, vz, life, grav, pop) => {
+      const c = P.chunkState[P.nextChunk]
+      P.nextChunk = (P.nextChunk + 1) % MAX_CHUNKS
+      c.t = c.max = life
+      c.x = x
+      c.y = y
+      c.z = z
+      c.vx = vx
+      c.vy = vy
+      c.vz = vz
+      c.s = size
+      c.grav = grav
+      c.pop = pop
+      c.spin = pop ? 0 : (Math.random() - 0.5) * 14
+      c.r = color[0]
+      c.g = color[1]
+      c.b = color[2]
+    }
+
     // New events from the network and the controller.
     for (const fx of runtime.fx) {
       switch (fx.type) {
         case 'break':
+          // The block pops away (every preset), and chips fly (particles).
+          chunk(fx.x + 0.5, fx.y + 0.5, fx.z + 0.5, blockColor(fx.id), 1, 0, 0, 0, 0.16, 0, true)
           spawn(fx.x + 0.5, fx.y + 0.5, fx.z + 0.5, blockColor(fx.id), fx.quiet ? 6 : 12, 3.5)
           break
-        case 'pop':
+        case 'pop': {
+          // A lucky block bursts open: it pops, and its shell flies apart (every preset).
+          const shell = fx.bad ? [0.45, 0.45, 0.45] : fx.rare ? [0.78, 0.45, 1] : [1, 0.84, 0.25]
+          chunk(fx.x + 0.5, fx.y + 0.5, fx.z + 0.5, shell, 1.08, 0, 0, 0, 0.2, 0, true)
+          for (let i = 0; i < 6; i += 1) {
+            const a = (i / 6) * Math.PI * 2 + Math.random() * 0.6
+            const speed = 3.5 + Math.random() * 2.5
+            chunk(fx.x + 0.5, fx.y + 0.6, fx.z + 0.5, shell, 0.32, Math.cos(a) * speed, 4.5 + Math.random() * 2.5, Math.sin(a) * speed, 0.6, 20, false)
+          }
+        }
+        // ...and the particles (MEDIUM and HIGH).
           spawn(fx.x + 0.5, fx.y + 0.5, fx.z + 0.5, fx.bad ? [0.3, 0.3, 0.3] : fx.rare ? [0.75, 0.4, 1] : [1, 0.85, 0.2], 24, 6, 0.14, 0.9, 10)
           spawn(fx.x + 0.5, fx.y + 0.5, fx.z + 0.5, [1, 1, 1], 10, 5, 0.08, 0.6, 6)
           break
@@ -174,6 +230,14 @@ export default function Effects() {
           spawn(ps.x, fx.y + 0.05, ps.z, blockColor(fx.id), 4, 1.6, 0.07, 0.35, 10)
           break
         }
+        case 'star':
+          // A lucky star picked up: a ring of little gold bits (every preset) and sparkles.
+          for (let i = 0; i < 6; i += 1) {
+            const a = (i / 6) * Math.PI * 2
+            chunk(fx.x, fx.y + 0.9, fx.z, [1, 0.86, 0.25], 0.18, Math.cos(a) * 3, 3.2, Math.sin(a) * 3, 0.45, 16, false)
+          }
+          spawn(fx.x, fx.y + 0.9, fx.z, [1, 0.93, 0.45], 14, 3.5, 0.1, 0.7, 4)
+          break
         case 'poof':
           spawn(fx.x, fx.y, fx.z, [0.92, 0.92, 0.95], 16, 2.2, 0.26, 0.9, -1.5)
           spawn(fx.x, fx.y, fx.z, [0.6, 0.6, 0.66], 10, 1.6, 0.2, 1.1, -1)
@@ -222,7 +286,7 @@ export default function Effects() {
             p.z = fx.z
             if (p.kind === 'arrow') p.stuck = now + 1500
             else p.alive = false
-            spawn(fx.x, fx.y, fx.z, p.kind === 'pearl' ? [0.4, 1, 0.85] : [1, 1, 1], 8, 2.5, 0.08, 0.5)
+            spawn(fx.x, fx.y, fx.z, p.kind === 'pearl' ? [0.4, 1, 0.85] : p.kind === 'bridge' ? [1, 0.85, 0.3] : [1, 1, 1], 8, 2.5, 0.08, 0.5)
           }
           break
         }
@@ -265,9 +329,7 @@ export default function Effects() {
       P.particles.setColorAt(n, col)
       n += 1
     }
-    P.particles.count = n
-    P.particles.instanceMatrix.needsUpdate = true
-    if (P.particles.instanceColor) P.particles.instanceColor.needsUpdate = true
+    flushInstances(P.particles, n)
 
     // Place pops.
     let pn = 0
@@ -285,12 +347,29 @@ export default function Effects() {
       P.pops.setColorAt(pn, col.setRGB(b, b, b * 0.9))
       pn += 1
     }
-    P.pops.count = pn
-    P.pops.visible = pn > 0
-    if (pn) {
-      P.pops.instanceMatrix.needsUpdate = true
-      if (P.pops.instanceColor) P.pops.instanceColor.needsUpdate = true
+    flushInstances(P.pops, pn)
+
+    // Chunks.
+    let cn = 0
+    for (const c of P.chunkState) {
+      if (c.t <= 0) continue
+      c.t -= dt
+      const k = Math.max(0, c.t) / c.max
+      c.vy -= c.grav * dt
+      c.x += c.vx * dt
+      c.y += c.vy * dt
+      c.z += c.vz * dt
+      const sc = c.s * (c.pop ? k : Math.min(1, k * 3))
+      const age = c.max - c.t
+      tmp.position.set(c.x, c.y, c.z)
+      tmp.rotation.set(age * c.spin, age * c.spin * 0.7, 0)
+      tmp.scale.set(sc, sc, sc)
+      tmp.updateMatrix()
+      P.chunks.setMatrixAt(cn, tmp.matrix)
+      P.chunks.setColorAt(cn, col.setRGB(c.r, c.g, c.b))
+      cn += 1
     }
+    flushInstances(P.chunks, cn)
 
     // Projectiles: same arc as the host simulates.
     P.projs.forEach((p, i) => {
@@ -320,13 +399,13 @@ export default function Effects() {
       mesh.visible = p.alive
       mesh.position.set(p.x, p.y, p.z)
       if (p.kind === 'arrow') {
-        mesh.scale.set(0.06, 0.06, 0.7)
+        mesh.scale.set(0.09, 0.09, 0.95)
         if (!p.stuck) mesh.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz)
         mesh.material.color.set('#c9b48a')
       } else {
         mesh.scale.setScalar(0.25)
         mesh.rotation.set(0, 0, 0)
-        mesh.material.color.set(p.kind === 'pearl' ? '#1f9c85' : '#ffffff')
+        mesh.material.color.set(p.kind === 'pearl' ? '#1f9c85' : p.kind === 'bridge' ? '#ffd23b' : '#ffffff')
       }
     })
 
@@ -349,9 +428,7 @@ export default function Effects() {
       P.tnt.setColorAt(tn, flash ? WHITE : col.setRGB(2.2, 2.2, 2.2))
       tn += 1
     }
-    P.tnt.count = tn
-    P.tnt.instanceMatrix.needsUpdate = true
-    if (P.tnt.instanceColor) P.tnt.instanceColor.needsUpdate = true
+    flushInstances(P.tnt, tn)
 
     // Explosion flashes.
     P.booms.forEach((m, i) => {
@@ -394,8 +471,7 @@ export default function Effects() {
         }
       }
     }
-    P.sparkles.count = sn
-    P.sparkles.instanceMatrix.needsUpdate = true
+    flushInstances(P.sparkles, sn)
 
     // A red edge to the screen right after a hit (a DOM element, set directly).
     vignette ||= document.getElementById('hurt-vignette')

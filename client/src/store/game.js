@@ -8,7 +8,7 @@ import { createProfile, createSession } from '@shared/logic'
  */
 
 const SETTINGS_KEY = 'lsb.settings'
-const DEFAULT_SETTINGS = { sensitivity: 1, fov: 75, invertY: false, camera: 'first', showFps: false }
+const DEFAULT_SETTINGS = { sensitivity: 1, fov: 75, invertY: false, camera: 'first', showFps: false, batterySaver: false, aimHelp: true }
 
 function readSettings() {
   try {
@@ -56,6 +56,8 @@ export const useGame = create((set, get) => ({
   result: null,
   /** Round cash just earned, shown on the result card. */
   roundReward: null,
+  /** Your finished run, for the medal popup: { medal, ms, best, place, id } (best: your old best). */
+  raceResult: null,
   /** A case being opened: { caseId, id, kind, duplicate, refund, gift }. */
   caseOpen: null,
   /** The lobby station in reach: 'case:sword' | null. */
@@ -68,6 +70,8 @@ export const useGame = create((set, get) => ({
   settings: readSettings(),
   /** Spectating whom (name), for the bar. */
   spectating: null,
+  /** Watching with the free camera instead of following someone. */
+  spectateFree: false,
 
   setProfile: (profile, session) => set((s) => ({ profile, session: session || s.session, profileLoaded: true })),
   setNet: (patch) => set((s) => ({ net: { ...s.net, ...patch } })),
@@ -89,6 +93,9 @@ export const useGame = create((set, get) => ({
   },
   setSpectating: (spectating) => {
     if (get().spectating !== spectating) set({ spectating })
+  },
+  setSpectateFree: (spectateFree) => {
+    if (get().spectateFree !== spectateFree) set({ spectateFree })
   },
   setSetting: (key, value) => {
     const settings = { ...get().settings, [key]: value }
@@ -116,6 +123,10 @@ export const useGame = create((set, get) => ({
   setLoot: (loot) => set({ loot: loot ? { ...loot, id: ++toastId } : null }),
   setResult: (result) => set({ result }),
   setRoundReward: (roundReward) => set({ roundReward }),
+  setRaceResult: (raceResult) => set({ raceResult: raceResult ? { ...raceResult, id: ++toastId } : null }),
+  /** Lucky stars you've picked up in the lobby this round: `{ n, max }` (n 0: none yet). */
+  stars: { n: 0, max: 0 },
+  setStars: (stars) => set({ stars }),
   setQuickChat: (quickChat) => set({ quickChat }),
   setTouchUI: (touchUI) => {
     if (get().touchUI !== touchUI) set({ touchUI })

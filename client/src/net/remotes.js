@@ -97,6 +97,9 @@ function dress(r, entry) {
   r.team = entry.team ?? -1
   r.level = entry.level || 0
   r.vip = Boolean(entry.vip)
+  /** The title they wear (TITLES id) and the trail they run with (TRAILS id), or null. */
+  r.title = entry.title || null
+  r.trail = entry.trail || null
   /** What they wear: slot -> armor item id (null in the lobby). */
   r.armor = entry.armor || null
 }

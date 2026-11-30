@@ -7,6 +7,7 @@ import { MAX_MOBS, MOBS } from '@shared/balance'
 
 import { interpolateMobs } from '../net/remotes'
 import { getQuality } from '../store/quality'
+import { flushInstances } from './instances'
 import { runtime } from './runtime'
 import { worldState } from './world'
 
@@ -81,9 +82,12 @@ function armsGeometry() {
   ])
 }
 
+/** Moves the spider forward a little: head to tail it's centred on where it stands. */
+const SPIDER_SHIFT = -0.07
+
 /** A spider's body, feet at 0, facing -z. */
 function spiderGeometry() {
-  return merged([
+  return centred([
     box(0.85, 0.55, 0.85, 0, 0.5, 0.3, '#2a2320'),
     box(0.32, 0.02, 0.32, 0, 0.785, 0.35, '#b8322a'),
     box(0.5, 0.42, 0.5, 0, 0.45, -0.32, '#3a2f2a'),
@@ -109,7 +113,11 @@ function spiderLegsGeometry() {
       legs.push(leg)
     }
   }
-  return merged(legs)
+  return centred(legs)
+}
+
+function centred(parts) {
+  return merged(parts).translate(0, 0, SPIDER_SHIFT)
 }
 
 const SHOULDER = 1.72
@@ -131,12 +139,15 @@ const HURT = new Color('#ff6060')
 export default function Mobs() {
   const scene = useMemo(() => {
     const group = new Group()
+    // Never moves: no matrix work for it (or, through it, its children) every frame.
+    group.matrixAutoUpdate = false
     const material = new MeshBasicMaterial({ vertexColors: true })
     const make = (geometry, mat) => {
       const m = new InstancedMesh(geometry, mat, MAX)
       m.instanceMatrix.setUsage(DynamicDrawUsage)
       m.count = 0
       m.frustumCulled = false
+      m.matrixAutoUpdate = false
       group.add(m)
       return m
     }
@@ -220,25 +231,28 @@ export default function Mobs() {
           arms.setColorAt(nb, hurt ? HURT : WHITE)
           nb += 1
         }
-        // The health bar faces the camera; the fill shrinks toward its left end.
+        // The health bar faces the camera; the fill shrinks toward its left end. Smaller up
+        // close, so a mob in your face never puts a big red slab across the view.
         pos.set(mob.x, mob.y + (MOBS[mob.kind] || MOBS.brute).height + 0.45, mob.z)
-        local.compose(pos, camera.quaternion, scale.set(BAR_W + 0.06, BAR_H + 0.06, 1))
+        const near = Math.min(1, Math.max(0.4, pos.distanceTo(camera.position) / 6))
+        const bw = BAR_W * near
+        const bh = BAR_H * near
+        local.compose(pos, camera.quaternion, scale.set(bw + 0.06 * near, bh + 0.06 * near, 1))
         barBack.setMatrixAt(n, local)
         const hp = Math.max(0, Math.min(1, mob.hp))
-        pos.addScaledVector(right, (-(1 - hp) * BAR_W) / 2)
+        pos.addScaledVector(right, (-(1 - hp) * bw) / 2)
         q.copy(camera.quaternion)
-        local.compose(pos, q, scale.set(Math.max(0.001, BAR_W * hp), BAR_H, 1))
+        local.compose(pos, q, scale.set(Math.max(0.001, bw * hp), bh, 1))
         barFill.setMatrixAt(n, local)
         n += 1
       }
     }
-    body.count = arms.count = nb
-    spider.count = legs.count = ns
-    barBack.count = barFill.count = n
-    for (const m of [body, arms, spider, legs, barBack, barFill]) {
-      m.instanceMatrix.needsUpdate = true
-      if (m.instanceColor) m.instanceColor.needsUpdate = true
-    }
+    flushInstances(body, nb)
+    flushInstances(arms, nb)
+    flushInstances(spider, ns)
+    flushInstances(legs, ns)
+    flushInstances(barBack, n)
+    flushInstances(barFill, n)
   })
 
   return <primitive object={scene.group} />

@@ -42,6 +42,17 @@ canvas {
   image-rendering: pixelated;
 }
 
+/* Loot flying from a lucky block into the hotbar (ui/juice.js flyLoot). */
+.fly-loot {
+  position: fixed;
+  width: 44px;
+  height: 44px;
+  z-index: 60;
+  pointer-events: none;
+  image-rendering: pixelated;
+  will-change: transform;
+}
+
 /* Outlined pixel text that reads on any background. */
 /* Pixel text: white with a hard drop shadow (and a hairline edge, so it reads on bright sky). */
 .txt-o {
@@ -148,6 +159,31 @@ canvas {
   outline: calc(var(--u) * 3) solid #000;
   box-shadow: inset calc(var(--u) * 3) calc(var(--u) * 3) 0 rgba(255, 255, 255, 0.18);
 }
+/* The bag button: a backpack sized with the slot, and its key (E) on a little key cap. */
+.bag-btn .bag-icon {
+  /* A touch down and right: the key cap has the top-left corner to itself. */
+  transform: translate(calc(var(--slot) * 0.07), calc(var(--slot) * 0.06));
+}
+.bag-btn .bag-icon svg {
+  width: calc(var(--slot) * 0.76) !important;
+  height: calc(var(--slot) * 0.76) !important;
+}
+.touch-ui .bag-btn .bag-icon {
+  transform: none;
+}
+.key-cap {
+  font-size: max(8px, calc(var(--slot) * 0.2));
+  font-weight: 700;
+  line-height: 1;
+  padding: calc(var(--u) * 2) calc(var(--u) * 4);
+  background: rgba(0, 0, 0, 0.6);
+  border: calc(var(--u) * 2) solid rgba(255, 255, 255, 0.6);
+  box-shadow: 0 calc(var(--u) * 2) 0 rgba(0, 0, 0, 0.5);
+}
+/* Phones and tablets have no E key. */
+.touch-ui .key-cap {
+  display: none;
+}
 
 
 /* Names over players (placed every frame by Characters.jsx). */
@@ -176,6 +212,17 @@ canvas {
 .np-name.np-vip {
   color: #ffd23b;
   text-shadow: 0 0 calc(var(--u) * 6) rgba(255, 210, 59, 0.6);
+}
+/* The title they wear, small under the name (its colour is set per title). */
+.np-title {
+  display: none;
+  font-size: calc(var(--u) * 13);
+  font-weight: 700;
+  white-space: nowrap;
+  text-align: center;
+  text-shadow:
+    calc(var(--u) * 2) calc(var(--u) * 2) 0 #1a1226,
+    0 0 calc(var(--u) * 2) rgba(0, 0, 0, 0.8);
 }
 
 /* The level badge beside a name. */
@@ -294,6 +341,14 @@ canvas {
   width: calc(var(--u) * 34) !important;
   height: calc(var(--u) * 34) !important;
 }
+/* PLAY WITH FRIENDS: across both columns, its icon beside the label. */
+.lobby-menu > .menu-wide {
+  grid-column: span 2;
+  width: auto;
+  height: calc(var(--u) * 58);
+  flex-direction: row;
+  gap: calc(var(--u) * 8);
+}
 .menu-label {
   font-size: calc(var(--u) * 13);
   line-height: 1;
@@ -385,6 +440,16 @@ canvas {
     transform: translate(-50%, -50%) scale(0.9);
   }
 }
+@keyframes hit-flash-b {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.25);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.9);
+  }
+}
 #hitmarker {
   position: absolute;
   left: 50%;
@@ -394,6 +459,9 @@ canvas {
 }
 #hitmarker.on {
   animation: hit-flash 0.28s ease-out both;
+}
+#hitmarker.on-b {
+  animation: hit-flash-b 0.28s ease-out both;
 }
 @keyframes dmg-rise {
   0% {
@@ -785,6 +853,260 @@ img.heart-low {
   animation: confetti 2.6s cubic-bezier(0.3, 0.6, 0.6, 1) both;
 }
 
+/* PLAY WITH FRIENDS: the link in a sunken box, a row per friend with an online dot. */
+.invite-field {
+  font-family: inherit;
+  color: #fff;
+  background: rgba(10, 8, 20, 0.75);
+  border: calc(var(--u) * 3) solid #000;
+  box-shadow: inset calc(var(--u) * 3) calc(var(--u) * 3) 0 rgba(0, 0, 0, 0.5);
+  outline: none;
+  user-select: all;
+  text-overflow: ellipsis;
+}
+.friend-row {
+  background: rgba(0, 0, 0, 0.28);
+  border: calc(var(--u) * 2) solid rgba(0, 0, 0, 0.6);
+}
+.friend-pfp {
+  flex: none;
+  object-fit: cover;
+  background: #3b3060;
+  border: calc(var(--u) * 2) solid #000;
+  image-rendering: pixelated;
+}
+.presence-dot {
+  flex: none;
+  width: calc(var(--u) * 10);
+  height: calc(var(--u) * 10);
+  border-radius: 50%;
+  background: #7d7a8c;
+  border: calc(var(--u) * 2) solid rgba(0, 0, 0, 0.6);
+}
+.presence-dot.online {
+  background: #4cdb5a;
+}
+.presence-dot.in_game {
+  background: #ffd23b;
+}
+
+/* The result card: a double pixel frame (gold for a win, ember for a knock-out) round a
+   deep gradient, a soft shine across its top. */
+.result-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: calc(100vw - 24px);
+  background: var(--stone-dither), linear-gradient(180deg, var(--top), var(--bottom));
+  border: calc(var(--u) * 3) solid #140c26;
+  box-shadow:
+    inset 0 0 0 calc(var(--u) * 3) var(--rim),
+    inset 0 0 0 calc(var(--u) * 6) var(--rim-dark),
+    inset 0 calc(var(--u) * 14) 0 rgba(255, 255, 255, 0.06),
+    0 calc(var(--u) * 8) 0 rgba(0, 0, 0, 0.35);
+}
+.result-card.win {
+  --rim: #ffd23b;
+  --rim-dark: #b9790c;
+  --top: #4f3192;
+  --bottom: #23154b;
+}
+.result-card.lose {
+  --rim: #ff8a6b;
+  --rim-dark: #8f2a1c;
+  --top: #4d2335;
+  --bottom: #22101b;
+}
+/* The trophy crest, poking up over the card's top edge: a gold diamond plate. */
+.result-crest {
+  position: relative;
+  width: calc(var(--u) * 92);
+  height: calc(var(--u) * 92);
+  margin-top: calc(var(--u) * -54);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation:
+    crest-in 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.3) 0.1s backwards,
+    bob 2.4s ease-in-out 0.7s infinite;
+}
+.result-crest-plate {
+  position: absolute;
+  inset: 16%;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, #fff1a6, #f6b41f 55%, #c9810c);
+  border: calc(var(--u) * 3) solid #140c26;
+  box-shadow:
+    inset calc(var(--u) * 3) calc(var(--u) * 3) 0 rgba(255, 255, 255, 0.45),
+    inset calc(var(--u) * -3) calc(var(--u) * -3) 0 rgba(120, 60, 0, 0.45),
+    0 calc(var(--u) * 5) 0 rgba(0, 0, 0, 0.3);
+}
+.result-crest-icon {
+  position: relative;
+  display: flex;
+  filter: drop-shadow(0 calc(var(--u) * 2) 0 rgba(120, 60, 0, 0.6));
+}
+@keyframes crest-in {
+  0% {
+    transform: scale(0) rotate(-90deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+/* Light turning slowly behind the crest (not on LOW: the overlay leaves it out). */
+.result-rays {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--u) * 420);
+  height: calc(var(--u) * 420);
+  margin: calc(var(--u) * -210) 0 0 calc(var(--u) * -210);
+  border-radius: 50%;
+  background: repeating-conic-gradient(rgba(255, 228, 130, 0.26) 0deg 9deg, transparent 9deg 22.5deg);
+  -webkit-mask-image: radial-gradient(circle, #000 0, #000 22%, transparent 68%);
+  mask-image: radial-gradient(circle, #000 0, #000 22%, transparent 68%);
+  animation: rays-spin 16s linear infinite;
+  pointer-events: none;
+  z-index: -1;
+}
+@keyframes rays-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* What the round paid: little bevelled blocks in their colour, popping up one by one. */
+.reward-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 7);
+  padding: calc(var(--u) * 4) calc(var(--u) * 12) calc(var(--u) * 4) calc(var(--u) * 5);
+  font-size: calc(var(--u) * 18);
+  font-weight: 700;
+  background: linear-gradient(180deg, var(--c1), var(--c2));
+  border: calc(var(--u) * 2) solid #140c26;
+  box-shadow:
+    inset calc(var(--u) * 2) calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.28),
+    inset calc(var(--u) * -2) calc(var(--u) * -2) 0 rgba(0, 0, 0, 0.3),
+    0 calc(var(--u) * 3) 0 rgba(0, 0, 0, 0.3);
+  animation: chip-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.35) backwards;
+}
+.reward-chip.cash {
+  --c1: #45c84f;
+  --c2: #23852c;
+}
+.reward-chip.xp {
+  --c1: #33bde0;
+  --c2: #1a7895;
+}
+.reward-chip.kills {
+  --c1: #e4594f;
+  --c2: #9c2a24;
+}
+.reward-chip.win {
+  --c1: #f5bb22;
+  --c2: #b97a0a;
+}
+.reward-chip.gold {
+  --c1: #f7c531;
+  --c2: #b98a0e;
+  --m: #ffd23b;
+}
+.reward-chip.silver {
+  --c1: #c3cddb;
+  --c2: #7f8c9d;
+  --m: #eef3f8;
+}
+.reward-chip.bronze {
+  --c1: #d98a4c;
+  --c2: #8f5224;
+  --m: #f0a868;
+}
+.reward-chip.level {
+  --c1: #a174ff;
+  --c2: #5b38b8;
+}
+.reward-chip.quest {
+  --c1: #f08ad0;
+  --c2: #a94b8c;
+}
+.reward-chip.title {
+  --c1: #ff7ad9;
+  --c2: #b0398f;
+}
+/* A trail's colours, as a strip on its tile in the backpack. */
+.trail-swatch {
+  display: block;
+  border: calc(var(--u) * 2) solid #000;
+}
+.chip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--u) * 28);
+  height: calc(var(--u) * 28);
+  background: rgba(0, 0, 0, 0.22);
+  border: calc(var(--u) * 2) solid rgba(20, 12, 38, 0.55);
+}
+.chip-coin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--u) * 20);
+  height: calc(var(--u) * 20);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff6c0, #ffd23b 45%, #c98a0c);
+  border: calc(var(--u) * 2) solid #5a3a06;
+  color: #6b4405;
+  font-size: calc(var(--u) * 12);
+  text-shadow: none;
+}
+.chip-badge {
+  font-size: calc(var(--u) * 12);
+}
+.chip-medal {
+  width: calc(var(--u) * 18);
+  height: calc(var(--u) * 18);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.85), transparent 45%), var(--m);
+  border: calc(var(--u) * 2) solid #140c26;
+}
+@keyframes chip-in {
+  0% {
+    transform: translateY(calc(var(--u) * 14)) scale(0.5);
+    opacity: 0;
+  }
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+/* Down to the lobby: one transform animation, nothing re-rendered. */
+.lobby-bar {
+  width: 100%;
+  height: calc(var(--u) * 10);
+  background: rgba(0, 0, 0, 0.35);
+  border: calc(var(--u) * 2) solid #140c26;
+  overflow: hidden;
+}
+.lobby-bar > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #ffe27a, #ffa21a);
+  transform-origin: left;
+  animation: lobby-bar linear both;
+}
+@keyframes lobby-bar {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
 /* Players who prefer less motion get the information without the movement. */
 @media (prefers-reduced-motion: reduce) {
   .zone-fade,
@@ -803,11 +1125,15 @@ img.heart-low {
   .confetti,
   .pop-in,
   .fade-up,
-  .bob {
+  .bob,
+  .result-crest,
+  .result-rays,
+  .reward-chip {
     animation: none !important;
   }
   .zone-fade,
-  .confetti {
+  .confetti,
+  .result-rays {
     display: none;
   }
 }
@@ -861,34 +1187,30 @@ img.heart-low {
 }
 
 /* --- Phones held upright ---------------------------------------------------------------------
- * The same HUD, re-flowed for a tall, narrow screen: the corner buttons sit beside your name
- * tag instead of under it, the title goes under that row, vote cards wrap three to a line,
- * and the touch buttons and stick move up above the hotbar (which keeps the bottom edge).
+ * The same HUD, re-flowed for a tall, narrow screen: your name tag top right with the corner
+ * buttons under it (as on a computer), everything else that sits at the top starts below
+ * that column (PORTRAIT_TOP), vote cards wrap three to a line, and the touch buttons and
+ * stick move up above the hotbar (which keeps the bottom edge).
  */
 @media (orientation: portrait) {
+  :root {
+    /* Below the name tag and the buttons under it: where the rest of the top HUD starts. */
+    --portrait-top: calc(var(--u) * 150);
+  }
   .top-right {
-    flex-direction: row-reverse;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: flex-start;
     max-width: calc(100vw - var(--u) * 28);
   }
-  .top-right > .tr-feed {
-    /* The kill feed: its own line under the name tag. */
-    flex-basis: 100%;
-    align-items: flex-end;
-  }
   .objective {
-    top: calc(var(--u) * 215) !important;
+    top: calc(var(--portrait-top) + var(--u) * 115) !important;
     max-width: calc(100vw - var(--u) * 16);
   }
   .toasts {
-    top: calc(var(--u) * 300) !important;
+    top: calc(var(--portrait-top) + var(--u) * 195) !important;
     max-width: calc(100vw - var(--u) * 16);
     text-align: center;
   }
   .top-center {
-    top: calc(var(--u) * 110) !important;
+    top: var(--portrait-top) !important;
     max-width: calc(100vw - var(--u) * 16);
   }
   .vote-panel {
@@ -990,8 +1312,9 @@ img.heart-low {
 }
 @media (orientation: landscape) {
   .touch-ui {
-    /* Centred between the move area and the action buttons (about 230u wide each). */
-    --slot: clamp(28px, calc((100vw - var(--u) * 490 - 24px) / 9), 48px);
+    /* Ten tiles (nine slots and the bag; 43u of gaps and frame) centred with the action
+       buttons' 230u kept clear on both sides, plus 8 px: never under the buttons. */
+    --slot: clamp(24px, calc((100vw - var(--u) * 503 - 16px) / 10), 48px);
   }
   .touch-ui .stick-ghost {
     /* The stick hint sits above the hotbar's (and the lobby menu bar's) height. */
@@ -1019,7 +1342,7 @@ img.heart-low {
   left: 50% !important;
   transform: translateX(-50%);
   bottom: 10px;
-  grid-template-columns: repeat(6, auto);
+  grid-template-columns: repeat(7, auto);
   gap: calc(var(--u) * 3);
   padding: calc(var(--u) * 5);
   background: rgba(13, 10, 24, 0.42);
@@ -1037,6 +1360,14 @@ img.heart-low {
 .touch-ui .menu-btn svg {
   width: calc(var(--slot) * 0.46) !important;
   height: calc(var(--slot) * 0.46) !important;
+}
+/* In the phone's menu bar FRIENDS is a tile like the rest. */
+.touch-ui .lobby-menu > .menu-wide {
+  grid-column: auto;
+  width: var(--slot);
+  height: var(--slot);
+  flex-direction: column;
+  gap: 1px;
 }
 .touch-ui .menu-label {
   display: none;
@@ -1080,4 +1411,10 @@ img.heart-low {
 .touch-ui .round-bar {
   bottom: auto !important;
   top: calc(var(--u) * 54);
+}
+@media (orientation: portrait) {
+  /* Upright, under the name tag and its buttons instead of beside them. */
+  .touch-ui .round-bar {
+    top: var(--portrait-top);
+  }
 }

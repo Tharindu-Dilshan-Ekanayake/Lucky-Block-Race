@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { CASES, MODES, MODE_IDS } from '@shared/balance'
+import { BATTLE, CASES, MODES, MODE_IDS, ROUND, stageTiming } from '@shared/balance'
 import { dailyStatus } from '@shared/logic'
 
 import { exitPointerLock } from '../../game/input'
@@ -121,6 +121,20 @@ export function ModesPanel() {
 }
 
 /**
+ * Roughly how long until the next round starts, from where the current one is: an upper
+ * bound (a battle usually ends sooner).
+ */
+function nextRoundIn(phase, now) {
+  const left = Math.max(0, phase.endsAt - now)
+  const after = ROUND.endMs + ROUND.intermissionAfterMs
+  if (phase.phase === 'ended') return left + ROUND.intermissionAfterMs
+  if (phase.phase === 'cages') return left + stageTiming(phase.mode, 'raceMs') + BATTLE.cagesMs + BATTLE.ms + after
+  if (phase.stage === 'race') return left + BATTLE.cagesMs + BATTLE.ms + after
+  if (phase.stage === 'arena') return left + BATTLE.ms + after
+  return left + after
+}
+
+/**
  * The lobby's round bar (bottom middle; at the top on phones): when the next round
  * starts, PLAYING / AFK (sit the next round out), and the MODES picker - or, with a
  * round on, joining or watching it. Opens the picker once when the vote starts.
@@ -146,7 +160,9 @@ export function RoundBar() {
   else if (phase.phase === 'waiting') text = t('Waiting for players...')
   else if (voting) text = t('Vote for a mode: {s}s', { s: Math.ceil(left / 1000) })
   else if (phase.phase === 'intermission') text = t('Round starts in {time}', { time: formatClock(left) })
-  else text = t('Round in progress: {n} left', { n: phase.alive })
+  else if (phase.canJoin) text = t('A round is on: jump in, the race is still going!')
+  // "about", not "~": in the pixel font a tilde reads like a minus sign.
+  else text = t('Round in progress: next round in about {time}', { time: formatClock(nextRoundIn(phase, now)) })
 
   const openModes = () => {
     exitPointerLock()
@@ -158,11 +174,16 @@ export function RoundBar() {
       <Fancy size={touchUI ? 22 : 28} from="#ffffff" to={voting ? '#ffd23b' : '#c9b8ff'}>
         {text}
       </Fancy>
+      {!voting && (
+        <div className="txt-o" style={{ fontSize: u(touchUI ? 14 : 16), color: '#ffe58a' }}>
+          {t('Pop the lucky blocks while you wait!')}
+        </div>
+      )}
       <div className="flex" style={{ gap: u(10) }}>
         {inRound ? (
           <>
             {phase.canJoin && (
-              <Button color="#3fae4a" style={{ padding: `${u(8)} ${u(24)}`, fontSize: u(22) }} onClick={() => actions.joinRound()}>
+              <Button color="#3fae4a" className="bob" style={{ padding: `${u(8)} ${u(24)}`, fontSize: u(22) }} onClick={() => actions.joinRound()}>
                 {t('JOIN ROUND')}
               </Button>
             )}
@@ -185,9 +206,9 @@ export function RoundBar() {
   )
 }
 
-function MenuButton({ label, short, icon, color, badge, onClick }) {
+function MenuButton({ label, short, icon, color, badge, className = '', onClick }) {
   return (
-    <Button color={color} className="menu-btn relative flex flex-col items-center justify-center" onClick={onClick}>
+    <Button color={color} className={`menu-btn relative flex flex-col items-center justify-center ${className}`} onClick={onClick}>
       <GameIcon name={icon} size={34} />
       <span className="menu-label txt-o">{label}</span>
       <span className="menu-label-short txt-o">{short || label}</span>
@@ -217,6 +238,8 @@ export function LobbyMenu() {
       <MenuButton label={t('DAILY')} icon="gift" color="#3fa2ff" badge={dailyReady} onClick={() => go('daily')} />
       <MenuButton label={t('QUESTS')} icon="scroll" color="#e0702b" onClick={() => go('quests')} />
       <MenuButton label={t('TOP')} icon="trophy" color="#2bb3a3" onClick={() => go('leaderboards')} />
+      {/* Wide across the menu on a computer: bringing friends is what grows a game. */}
+      <MenuButton label={t('PLAY WITH FRIENDS')} short={t('FRIENDS')} icon="friends" color="#e2508c" className="menu-wide" onClick={() => go('friends')} />
     </div>
   )
 }
@@ -224,6 +247,7 @@ export function LobbyMenu() {
 export function Wallet() {
   const wins = useGame((s) => s.profile.wins)
   const cash = useGame((s) => s.profile.cash)
+  const stars = useGame((s) => s.stars)
   const shown = useCountUp(cash)
   return (
     <div className="wallet slide-in-up absolute flex flex-col" style={{ left: u(14), bottom: u(14), gap: u(6) }}>
@@ -233,6 +257,13 @@ export function Wallet() {
       <div key={cash} className="txt-o bump" style={{ fontSize: u(30), fontWeight: 700, color: '#7cff6b', transformOrigin: 'left center' }}>
         {formatCash(shown)}
       </div>
+      {/* Lucky stars picked up this round, once you've found one. */}
+      {stars.n > 0 && (
+        <div key={stars.n} className="star-count txt-o bump flex items-center" style={{ fontSize: u(24), fontWeight: 700, gap: u(6), transformOrigin: 'left center', color: stars.n >= stars.max ? '#7cff6b' : '#fff1a6' }}>
+          <GameIcon name="star" size={24} color="#ffd23b" />
+          {stars.n}/{stars.max}
+        </div>
+      )}
     </div>
   )
 }

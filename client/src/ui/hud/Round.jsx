@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { armorPoints, EFFECTS, fullSet, ITEMS, TEAMS } from '@shared/balance'
+import { armorPoints, EFFECTS, fullSet, ITEMS, RARITIES, RARITY_ORDER, TEAMS } from '@shared/balance'
 
 import { exitPointerLock, selectSlot } from '../../game/input'
 import { itemIcon } from '../../game/art/items'
+import { setFreeCam, toggleFreeCam } from '../../game/player/freecam'
 import { runtime } from '../../game/runtime'
 import { actions } from '../../net/actions'
 import { useGame } from '../../store/game'
 import { armorUrl, u, useNow } from '../format'
+import GameIcon from '../GameIcon'
 import { Button, Fancy, Hearts } from '../kit'
 import { t } from '../i18n'
 
@@ -197,7 +199,7 @@ export function BottomBar() {
             </button>
           )
         })}
-        {/* The bag (also E): the three dots, like a phone game's inventory button. */}
+        {/* The bag: a backpack (the lobby's BAG button's), its key E on a little key cap. */}
         <button
           type="button"
           className="slot bag-btn relative flex items-center justify-center"
@@ -209,8 +211,11 @@ export function BottomBar() {
             useGame.getState().togglePanel('bag')
           }}
         >
-          <span className="txt-o" style={{ fontSize: u(26), letterSpacing: u(1), lineHeight: 1, marginTop: u(-10) }}>
-            •••
+          <span className="bag-icon flex">
+            <GameIcon name="backpack" size={30} color="#e0954f" />
+          </span>
+          <span className="key-cap txt-o absolute" style={{ left: u(2), top: u(2) }}>
+            E
           </span>
           {bagCount > 0 && (
             <span className="txt-o absolute" style={{ right: u(3), bottom: u(-2), fontSize: u(14), color: '#ffd23b' }}>
@@ -223,7 +228,7 @@ export function BottomBar() {
   )
 }
 
-const EFFECT_LABELS = { speed: ['SPEED', '#5fd3ff'], jump: ['JUMP', '#7cff6b'], strength: ['STRENGTH', '#ff5050'], regen: ['REGEN', '#ff7bd5'], burn: ['BURNING', '#ff9a3c'] }
+const EFFECT_LABELS = { speed: ['SPEED', '#5fd3ff'], jump: ['JUMP', '#7cff6b'], strength: ['STRENGTH', '#ff5050'], regen: ['REGEN', '#ff7bd5'], burn: ['BURNING', '#ff9a3c'], giant: ['GIANT', '#ffb030'] }
 
 /** Armor points as ten little chestplates over the hearts (only when you wear any). */
 function ArmorBar({ armor }) {
@@ -235,7 +240,7 @@ function ArmorBar({ armor }) {
     icons.push(v >= 2 ? 'full' : v === 1 ? 'half' : 'empty')
   }
   return (
-    <div className="flex self-start" style={{ gap: u(1), paddingLeft: u(10) }} title={t('Armor: {n} points', { n: points })}>
+    <div className="armor-bar flex self-start" style={{ gap: u(1), paddingLeft: u(10) }} title={t('Armor: {n} points', { n: points })}>
       {icons.map((kind, i) => (
         <img key={i} src={armorUrl(kind)} alt="" className="pixelated" style={{ width: u(20), height: u(18) }} draggable={false} />
       ))}
@@ -269,10 +274,18 @@ export function LootPopup() {
   const loot = useGame((s) => s.loot)
   const sword = useGame((s) => s.profile.sword)
   if (!loot) return null
-  const color = loot.bad ? '#ff5a3c' : loot.rare ? '#d08cff' : '#ffd23b'
+  // Coloured by the rarest thing in it (a surprise is sky blue, bad luck red).
+  const rarity = loot.rarity || 'common'
+  const special = !loot.bad && !loot.fun && RARITY_ORDER.indexOf(rarity) >= 2
+  const color = loot.bad ? '#ff5a3c' : loot.fun ? '#5fd3ff' : special ? RARITIES[rarity].color : loot.rare ? '#d08cff' : '#ffd23b'
   return (
     <div key={loot.id} className="fade-up absolute left-1/2 flex -translate-x-1/2 flex-col items-center" style={{ bottom: u(190), gap: u(6) }}>
-      <Fancy size={38} from={loot.bad ? '#ffb0a0' : loot.rare ? '#f3d4ff' : '#fff7b0'} to={color}>
+      {special && (
+        <span className="txt-o" style={{ fontSize: u(18), fontWeight: 700, color, letterSpacing: '0.08em' }}>
+          {t(RARITIES[rarity].name.toUpperCase())}!
+        </span>
+      )}
+      <Fancy size={38} from={loot.bad ? '#ffb0a0' : loot.fun ? '#e6f9ff' : '#fff7b0'} to={color}>
         {loot.text}
       </Fancy>
       <div className="flex" style={{ gap: u(8) }}>
@@ -292,7 +305,11 @@ export function LootPopup() {
 export function SpectateBar() {
   const name = useGame((s) => s.spectating)
   const canJoin = useGame((s) => s.phase.canJoin)
+  const free = useGame((s) => s.spectateFree)
+  const touchUI = useGame((s) => s.touchUI)
   const cycle = (dir) => {
+    // Picking someone to watch goes back to following.
+    setFreeCam(false)
     const ids = [...runtime.remotes.keys()]
     if (!ids.length) return
     const i = ids.indexOf(runtime.spectate.eid)
@@ -307,10 +324,10 @@ export function SpectateBar() {
         </Button>
         <div className="flex flex-col items-center" style={{ minWidth: u(200) }}>
           <span className="txt-o" style={{ fontSize: u(13), color: '#bdb3e0' }}>
-            SPECTATING
+            {free ? t('FREE CAMERA') : 'SPECTATING'}
           </span>
-          <span className="txt-o" style={{ fontSize: u(22), fontWeight: 700 }}>
-            {name || '—'}
+          <span className="txt-o" style={{ fontSize: free ? u(14) : u(22), fontWeight: 700 }}>
+            {free ? (touchUI ? t('Stick to fly · UP / DOWN') : t('WASD fly · Space up · C down · Shift fast')) : name || '—'}
           </span>
         </div>
         <Button color="#4b5563" style={{ width: u(46), height: u(40), fontSize: u(22) }} onClick={() => cycle(1)}>
@@ -318,6 +335,10 @@ export function SpectateBar() {
         </Button>
       </div>
       <div className="flex" style={{ gap: u(10) }}>
+        <Button color={free ? '#e0a82e' : '#3a6fd8'} style={{ padding: `${u(6)} ${u(20)}`, fontSize: u(18) }} onClick={() => toggleFreeCam()}>
+          {free ? t('FOLLOW') : t('FREE CAM')}
+          {!touchUI && <span style={{ opacity: 0.7, fontSize: u(13) }}> (V)</span>}
+        </Button>
         {canJoin && (
           <Button color="#3fae4a" style={{ padding: `${u(6)} ${u(20)}`, fontSize: u(18) }} onClick={() => actions.joinRound()}>
             JOIN ROUND

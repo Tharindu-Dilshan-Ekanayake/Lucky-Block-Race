@@ -26,13 +26,14 @@ import {
   SRGBColorSpace,
 } from 'three'
 
-import { LAVA, zoneRadius } from '@shared/balance'
+import { LAVA, zoneRadiusAt } from '@shared/balance'
 import { ARENA, MATCH_SIZE, TRACK_Y } from '@shared/maps'
 import { mulberry32 } from '@shared/rng'
 
 import { getGame, useGame } from '../store/game'
 import { useQuality } from '../store/quality'
 import { makeCrackTexture, makeLiquidTexture } from './art/atlas'
+import { flushInstances } from './instances'
 import { runtime } from './runtime'
 import { worldState } from './world'
 
@@ -54,6 +55,7 @@ const SKIES = {
   mushroom: ['#6a43b0', '#c58be0', '#ffe0f2'],
   tropical: ['#1a9ee0', '#7fd6ff', '#e3f9ff'],
   bricktown: ['#4a86cc', '#a8c8ea', '#f3eadf'],
+  wilds: ['#3a8fee', '#8cd2ff', '#d9f4ff'],
   frost: ['#5f8fd6', '#a9c8ef', '#eef5ff'],
   candy: ['#d56bd8', '#ffa3dc', '#ffe6f5'],
   desert: ['#4f9be8', '#ffc98a', '#fff0d9'],
@@ -142,6 +144,8 @@ export function Sky() {
   const scene = useThree((s) => s.scene)
   const { dome, sun, cloudMesh, clouds, group } = useMemo(() => {
     const g = new Group()
+    // Never moves: no matrix work for it (or, through it, its children) every frame.
+    g.matrixAutoUpdate = false
     const d = new Mesh(skyDome(), new MeshBasicMaterial({ vertexColors: true, side: BackSide, fog: false, depthWrite: false }))
     d.renderOrder = -10
     d.frustumCulled = false
@@ -149,8 +153,10 @@ export function Sky() {
     sn.renderOrder = -9
     sn.frustumCulled = false
     // Fogged: far clouds fade into the horizon, so wrapping round the camera never pops.
-    const c = new InstancedMesh(shadedBox(1, 0.93, 0.9, 0.8), new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92, depthWrite: false }), MAX_CLOUDS * PUFFS.length)
+    // Solid (no blending): cheaper for phone GPUs, and at 92% they looked solid anyway.
+    const c = new InstancedMesh(shadedBox(1, 0.93, 0.9, 0.8), new MeshBasicMaterial({ vertexColors: true }), MAX_CLOUDS * PUFFS.length)
     c.frustumCulled = false
+    c.matrixAutoUpdate = false
     c.renderOrder = -8
     g.add(d, sn, c)
     const rng = mulberry32(7)
@@ -196,7 +202,7 @@ export function Sky() {
         k += 1
       }
     }
-    cloudMesh.instanceMatrix.needsUpdate = true
+    flushInstances(cloudMesh, k)
   })
 
   useEffect(
@@ -332,7 +338,8 @@ export function Liquid() {
       t.repeat.set(repeat, repeat)
       return t
     }
-    const w = new Mesh(geo, new MeshBasicMaterial({ map: tex('water', 160), transparent: true, opacity: 0.94 }))
+    // Solid: it looked the same at 94%, and see-through surfaces cost phone GPUs more.
+    const w = new Mesh(geo, new MeshBasicMaterial({ map: tex('water', 160) }))
     const wg = new Mesh(geo, new MeshBasicMaterial({ map: tex('waterGlint', 110), transparent: true, blending: AdditiveBlending, depthWrite: false, opacity: 0.55 }))
     return { water: w, waterGlint: wg }
   }, [])
@@ -379,6 +386,9 @@ export function Liquid() {
  * shrinks with the zone (balance.zoneRadius). One open cylinder, one draw call, hidden
  * outside the battle. Gameplay, so it shows on every quality preset.
  */
+/** The zone's schedule from the phase, reused every frame (see zoneRadiusAt). */
+const zoneNow = { zoneStart: 0, zoneMs: 0, zoneFrom: null, mode: 'classic' }
+
 export function ZoneWall() {
   const mesh = useMemo(() => {
     const canvas = document.createElement('canvas')
@@ -419,7 +429,11 @@ export function ZoneWall() {
     mesh.visible = show
     if (!show) return
     const now = performance.now()
-    const r = zoneRadius(now - phase.zoneStartAt, phase.mode)
+    zoneNow.zoneStart = phase.zoneStartAt
+    zoneNow.zoneMs = phase.zoneMs
+    zoneNow.zoneFrom = phase.zoneFrom
+    zoneNow.mode = phase.mode
+    const r = zoneRadiusAt(zoneNow, now)
     mesh.scale.set(r, 1, r)
     mesh.material.map.offset.y = (now / 6000) % 1
   })
@@ -503,7 +517,8 @@ export function BlockOutline() {
 
   useFrame(() => {
     const t = runtime.target
-    const show = t.kind === 'block' && runtime.zone === 'match'
+    // In a round, any block; in the lobby only its lucky blocks are ever a target.
+    const show = t.kind === 'block' && (runtime.zone === 'match' || runtime.zone === 'lobby')
     outline.visible = show
     const pl = runtime.place
     ghost.visible = pl.ok && runtime.zone === 'match'

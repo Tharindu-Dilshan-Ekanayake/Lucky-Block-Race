@@ -448,6 +448,186 @@ TILES.portal = (p) => {
   }
 }
 
+/** Jump pad: a launch plate - gold rim, orange glow ring, a bright up arrow (our own design). */
+TILES.pad_top = (p) => {
+  const base = hex('#2c2f3a')
+  const rim = hex('#ffcf3a')
+  const glow = hex('#ff8a1a')
+  const arrow = hex('#fff2a8')
+  for (let y = 0; y < T; y += 1) {
+    for (let x = 0; x < T; x += 1) {
+      const edge = x === 0 || y === 0 || x === T - 1 || y === T - 1
+      const ring = (x === 2 || y === 2 || x === T - 3 || y === T - 3) && x >= 2 && y >= 2 && x <= T - 3 && y <= T - 3
+      p.put(x, y, p.vary(edge ? rim : ring ? glow : base, 0.06))
+    }
+  }
+  // The arrow points down the tile: on the lane that's forward, towards the finish.
+  const rows = ['..xxx..', '..xxx..', '..xxx..', 'xxxxxxx', '.xxxxx.', '..xxx..', '...x...']
+  rows.forEach((row, y) => [...row].forEach((ch, x) => ch === 'x' && p.put(x + 4, y + 4, arrow)))
+}
+
+/** Speed strip: a lightning bolt on dark blue with bright dashes in the corners. */
+TILES.speed_top = (p) => {
+  const base = hex('#1b2a4a')
+  const dash = hex('#5fd3ff')
+  const bolt = hex('#ffe14d')
+  for (let y = 0; y < T; y += 1) {
+    for (let x = 0; x < T; x += 1) {
+      const corner = x < 3 || x > 12 || y < 3 || y > 12
+      p.put(x, y, p.vary(corner && (x + y) % 6 < 2 ? dash : base, 0.08))
+    }
+  }
+  const rows = ['....xxx', '...xxx.', '..xxx..', '.xxxxxx', '....xx.', '...xx..', '..xx...', '.x.....']
+  rows.forEach((row, y) => [...row].forEach((ch, x) => ch === 'x' && p.put(x + 4, y + 4, bolt)))
+}
+
+/** Bounce gel: glossy blue jelly with bubbles and a darker rim (our own look). */
+TILES.gel = (p) => {
+  const base = hex('#59b8ff')
+  const dark = hex('#2f7fd6')
+  const light = hex('#bfe6ff')
+  const white = hex('#ffffff')
+  for (let y = 0; y < T; y += 1) {
+    for (let x = 0; x < T; x += 1) {
+      const edge = x === 0 || y === 0 || x === T - 1 || y === T - 1
+      const wave = Math.sin(x * 0.7) + Math.sin(y * 0.6 + 1) > 1.2
+      p.put(x, y, p.vary(edge ? dark : wave ? light : base, 0.05))
+    }
+  }
+  for (const [bx, by, r] of [[4.5, 5, 1.7], [11.5, 4.5, 1.2], [9.5, 11, 2], [4, 12, 1]]) {
+    for (let y = 0; y < T; y += 1) {
+      for (let x = 0; x < T; x += 1) {
+        const d = Math.hypot(x + 0.5 - bx, y + 0.5 - by)
+        if (d <= r) p.put(x, y, Math.hypot(x + 0.5 - bx + r * 0.35, y + 0.5 - by + r * 0.35) < r * 0.45 ? white : light)
+      }
+    }
+  }
+}
+
+// --- The lobby village (our own look) ----------------------------------------------------
+
+/** Cherry-blossom leaves: soft pink puffs, paler petals, little flowers, gaps to see through. */
+TILES.blossom = (p) => {
+  const base = hex('#f5a8cb')
+  const light = hex('#ffdcec')
+  const deep = hex('#dc77a6')
+  const white = hex('#fff7fb')
+  for (let y = 0; y < T; y += 1) {
+    for (let x = 0; x < T; x += 1) {
+      const r = p.rng()
+      if (r < 0.13) p.put(x, y, [0, 0, 0], 0)
+      else if (r < 0.2) p.put(x, y, deep)
+      else if (r < 0.3) p.put(x, y, light)
+      else p.put(x, y, p.vary(base, 0.14))
+    }
+  }
+  for (const [fx, fy] of [[3, 3], [11, 2], [7, 8], [13, 11], [3, 12]]) {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) p.put(fx + dx, fy + dy, white)
+    p.put(fx, fy, hex('#ffd36b'))
+  }
+}
+
+/** A toadstool's cap: bright red with fat white spots. */
+TILES.mushroom = (p) => {
+  p.noise('#d9382f', 0.08)
+  const spots = [[3.5, 3.5, 2], [11.5, 2.5, 1.6], [8, 9, 2.4], [2.5, 12.5, 1.5], [13, 12.5, 1.8]]
+  const shadow = hex('#a92a22')
+  const white = hex('#fff4ea')
+  for (const pass of [0, 1]) {
+    for (const [sx, sy, r] of spots) {
+      for (let y = 0; y < T; y += 1) {
+        for (let x = 0; x < T; x += 1) {
+          const d = Math.hypot(x + 0.5 - sx, y + 0.5 - sy)
+          if (pass === 1 && d <= r) p.put(x, y, p.vary(white, 0.03))
+          else if (pass === 0 && d <= r + 0.8 && y + 0.5 > sy) p.put(x, y, shadow)
+        }
+      }
+    }
+  }
+}
+
+/** Roof tiles: rows of rounded shingles, every other row shifted, a shadow under each row. */
+function roofTile(p, base, dark, light) {
+  const b = hex(base)
+  const d = hex(dark)
+  const l = hex(light)
+  const m = b.map((v, i) => (v + d[i]) / 2)
+  for (let y = 0; y < T; y += 1) {
+    const row = Math.floor(y / 4)
+    const ry = y % 4
+    for (let x = 0; x < T; x += 1) {
+      const sx = (x + (row % 2) * 2) % 4
+      let c = b
+      if (ry === 3 || (sx === 3 && ry >= 1)) c = d
+      else if (ry === 2 && (sx === 0 || sx === 2)) c = m
+      else if (ry === 0) c = l
+      p.put(x, y, p.vary(c, 0.07))
+    }
+  }
+}
+TILES.roof_red = (p) => roofTile(p, '#d4523f', '#8e2f24', '#ee7a63')
+TILES.roof_teal = (p) => roofTile(p, '#3aa69b', '#22706a', '#62c9bd')
+
+/** Cottage walls: warm cream plaster, softly speckled. */
+TILES.plaster = (p) => {
+  p.noise('#f3e7d0', 0.04)
+  p.speck('#e2d0b0', 0.08, 0.04)
+  p.speck('#fff8ea', 0.05, 0.02)
+}
+
+TILES.flower_pink = (p) => flowerTile(p, '#ff7fbf')
+TILES.flower_blue = (p) => flowerTile(p, '#5b8ef5')
+TILES.flower_white = (p) => flowerTile(p, '#ffffff')
+
+/** Hay bales: golden straw, the ends in rings, the sides tied with twine. */
+TILES.hay_top = (p) => {
+  const base = hex('#e2bf4c')
+  const dark = hex('#b8922d')
+  const light = hex('#f3d872')
+  for (let y = 0; y < T; y += 1) {
+    for (let x = 0; x < T; x += 1) {
+      const ring = Math.floor(Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5))) % 3 === 0
+      p.put(x, y, p.vary(ring ? dark : p.rng() < 0.2 ? light : base, 0.08))
+    }
+  }
+}
+TILES.hay_side = (p) => {
+  const base = hex('#e5c250')
+  const dark = hex('#b48e2a')
+  const twine = hex('#8f4a2c')
+  for (let x = 0; x < T; x += 1) {
+    const strand = p.rng() < 0.3 ? dark : base
+    for (let y = 0; y < T; y += 1) p.put(x, y, p.vary(p.rng() < 0.15 ? dark : strand, 0.1))
+  }
+  for (const by of [3, 4, 11, 12]) for (let x = 0; x < T; x += 1) p.put(x, by, p.vary(twine, 0.08))
+}
+
+/** Pumpkins: ribbed orange, a green stalk on top. */
+TILES.pumpkin_side = (p) => {
+  const base = hex('#ee8e2b')
+  const rib = hex('#c76a17')
+  const light = hex('#ffad4d')
+  for (let y = 0; y < T; y += 1) {
+    for (let x = 0; x < T; x += 1) {
+      const k = x % 4
+      p.put(x, y, p.vary(y === 0 || y === T - 1 || k === 0 ? rib : k === 2 ? light : base, 0.06))
+    }
+  }
+}
+TILES.pumpkin_top = (p) => {
+  const base = hex('#e98727')
+  const rib = hex('#c46616')
+  for (let y = 0; y < T; y += 1) {
+    for (let x = 0; x < T; x += 1) {
+      const a = Math.atan2(y - 7.5, x - 7.5)
+      const k = Math.floor(((a + Math.PI) / (2 * Math.PI)) * 16) % 4
+      p.put(x, y, p.vary(k === 0 ? rib : base, 0.06))
+    }
+  }
+  const stalk = hex('#5c8a2a')
+  for (const [x, y] of [[7, 7], [8, 7], [7, 8], [8, 8], [8, 6], [9, 5]]) p.put(x, y, stalk)
+}
+
 const TILE_NAMES = TILE_ORDER
 if (import.meta.env.DEV && TILE_ORDER.some((name) => !TILES[name])) console.error('[atlas] TILE_ORDER names a tile with no painter')
 

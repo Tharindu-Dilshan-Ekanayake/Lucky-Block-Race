@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { casePool, CASES, RARITIES, RARITY_ORDER, SWORD_SKINS } from '@shared/balance'
+import { casePool, CASES, RARITIES, RARITY_ORDER, SWORD_SKINS, TITLE_IDS, TITLES, TRAIL_IDS, TRAILS } from '@shared/balance'
 import { mulberry32 } from '@shared/rng'
 
 import { sfx } from '../../audio/sfx'
@@ -83,6 +83,36 @@ export function CasesPanel() {
 
 let strips = 1
 
+/** The reel's easing, as CSS's cubic-bezier(x1, y1, x2, y2): progress 0..1 -> eased 0..1. */
+function cubicBezier(x1, y1, x2, y2) {
+  const cx = 3 * x1
+  const bx = 3 * (x2 - x1) - cx
+  const ax = 1 - cx - bx
+  const cy = 3 * y1
+  const by = 3 * (y2 - y1) - cy
+  const ay = 1 - cy - by
+  const sampleX = (t) => ((ax * t + bx) * t + cx) * t
+  const sampleY = (t) => ((ay * t + by) * t + cy) * t
+  return (x) => {
+    if (x <= 0) return 0
+    if (x >= 1) return 1
+    // Bisection on the curve's x (steady, whatever the control points).
+    let lo = 0
+    let hi = 1
+    let t = x
+    for (let i = 0; i < 24; i += 1) {
+      const v = sampleX(t)
+      if (Math.abs(v - x) < 1e-5) break
+      if (v < x) lo = t
+      else hi = t
+      t = (lo + hi) / 2
+    }
+    return sampleY(t)
+  }
+}
+const REEL_EASE = cubicBezier(0.08, 0.7, 0.12, 1)
+const REEL_MS = 4600
+
 /** The case reel: a strip of prizes scrolls fast, slows, and stops on what you got. */
 export function CaseOpening({ result }) {
   const setCaseOpen = useGame((s) => s.setCaseOpen)
@@ -120,10 +150,12 @@ export function CaseOpening({ result }) {
     el.style.transform = 'translateX(0px)'
     let raf = 0
     let lastTile = -1
-    const start = performance.now()
+    let start = performance.now()
+    // A tick each time a new tile passes the marker: where the reel is comes from the time
+    // and the same easing as the CSS transition (no reading the page back every frame).
     const tickSounds = () => {
-      const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
-      const tile = Math.floor((-m.m41 + width / 2) / tileW)
+      const x = target * REEL_EASE((performance.now() - start) / REEL_MS)
+      const tile = Math.floor((x + width / 2) / tileW)
       if (tile !== lastTile) {
         lastTile = tile
         sfx.caseTick(1 + Math.min(1, (performance.now() - start) / 5000) * 0.3)
@@ -131,8 +163,9 @@ export function CaseOpening({ result }) {
       raf = requestAnimationFrame(tickSounds)
     }
     requestAnimationFrame(() => {
-      el.style.transition = 'transform 4.6s cubic-bezier(0.08, 0.7, 0.12, 1)'
+      el.style.transition = `transform ${REEL_MS / 1000}s cubic-bezier(0.08, 0.7, 0.12, 1)`
       el.style.transform = `translateX(${-target}px)`
+      start = performance.now()
       raf = requestAnimationFrame(tickSounds)
     })
     const done = setTimeout(() => {
@@ -228,6 +261,84 @@ export function BackpackPanel() {
       </div>
       <div className="txt-o" style={{ fontSize: u(14), color: '#bdb3e0' }}>
         Tap something you own to wear it. Get more from cases; ★ items are Gem exclusives (Shop).
+      </div>
+      <TitlesSection profile={profile} />
+      <TrailsSection profile={profile} />
+    </div>
+  )
+}
+
+/** Titles: the ones you've earned to wear under your name, the rest with what earns them. */
+function TitlesSection({ profile }) {
+  const owned = profile.titles || []
+  return (
+    <div className="flex flex-col" style={{ gap: u(8), marginTop: u(6) }}>
+      <div className="txt-o" style={{ fontSize: u(20), color: '#ffd23b' }}>
+        TITLES {owned.length}/{TITLE_IDS.length}
+      </div>
+      <div className="grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${u(200)}, 1fr))`, gap: u(8) }}>
+        {TITLE_IDS.map((id) => {
+          const def = TITLES[id]
+          const have = owned.includes(id)
+          const on = profile.title === id
+          return (
+            <button
+              key={id}
+              type="button"
+              className="slot title-tile flex flex-col text-left"
+              style={{ padding: `${u(8)} ${u(10)}`, gap: u(3), borderColor: on ? '#fff' : have ? def.color : '#000', opacity: have ? 1 : 0.6 }}
+              onClick={() => have && actions.equip('title', on ? null : id)}
+            >
+              <span className="txt-o" style={{ fontSize: u(17), fontWeight: 700, color: have ? def.color : '#a9a3c4' }}>
+                {have ? def.name : `? ${def.name}`}
+                {on ? ' · ON' : ''}
+              </span>
+              <span className="txt-o" style={{ fontSize: u(12), color: '#cfc6ee', lineHeight: 1.2 }}>
+                {def.how}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="txt-o" style={{ fontSize: u(14), color: '#bdb3e0' }}>
+        Everyone sees the title you wear under your name. Tap it again to take it off.
+      </div>
+    </div>
+  )
+}
+
+/** Trails: little lights behind you when you run, unlocked as you level up. */
+function TrailsSection({ profile }) {
+  return (
+    <div className="flex flex-col" style={{ gap: u(8), marginTop: u(6) }}>
+      <div className="txt-o" style={{ fontSize: u(20), color: '#7fdcff' }}>
+        TRAILS
+      </div>
+      <div className="grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${u(150)}, 1fr))`, gap: u(8) }}>
+        {TRAIL_IDS.map((id) => {
+          const def = TRAILS[id]
+          const have = profile.level >= def.level
+          const on = profile.trail === id
+          const swatch = def.rainbow ? 'linear-gradient(90deg, #ff5a5a, #ffd23b, #7cff6b, #5fd3ff, #c58bff)' : `linear-gradient(90deg, ${def.colors.join(', ')})`
+          return (
+            <button
+              key={id}
+              type="button"
+              className="slot flex flex-col items-center"
+              style={{ padding: u(8), gap: u(5), borderColor: on ? '#fff' : '#000', opacity: have ? 1 : 0.55 }}
+              onClick={() => have && actions.equip('trail', on ? null : id)}
+            >
+              <span className="trail-swatch" style={{ background: swatch, width: '100%', height: u(14) }} />
+              <span className="txt-o" style={{ fontSize: u(15), fontWeight: 700 }}>
+                {def.name}
+                {on ? ' · ON' : ''}
+              </span>
+              <span className="txt-o" style={{ fontSize: u(12), color: have ? '#9fe8ff' : '#ffb27a' }}>
+                {have ? (on ? 'Tap to take off' : 'Tap to wear') : `Level ${def.level}`}
+              </span>
+            </button>
+          )
+        })}
       </div>
     </div>
   )

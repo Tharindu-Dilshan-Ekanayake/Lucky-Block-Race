@@ -63,6 +63,23 @@ const SHAPES = {
     </g>
   ),
   up: <path d="M12 3 L21 13 L15.5 13 L15.5 21 L8.5 21 L8.5 13 L3 13 Z" />,
+  // Fullscreen: four corners pointing out (go fullscreen) or in (leave it).
+  expand: (
+    <g>
+      <path d="M3 3 L10 3 L10 6 L6 6 L6 10 L3 10 Z" />
+      <path d="M21 3 L21 10 L18 10 L18 6 L14 6 L14 3 Z" />
+      <path d="M3 21 L3 14 L6 14 L6 18 L10 18 L10 21 Z" />
+      <path d="M21 21 L14 21 L14 18 L18 18 L18 14 L21 14 Z" />
+    </g>
+  ),
+  shrink: (
+    <g>
+      <path d="M10 10 L3 10 L3 7 L7 7 L7 3 L10 3 Z" />
+      <path d="M14 10 L14 3 L17 3 L17 7 L21 7 L21 10 Z" />
+      <path d="M10 14 L10 21 L7 21 L7 17 L3 17 L3 14 Z" />
+      <path d="M14 14 L21 14 L21 17 L17 17 L17 21 L14 21 Z" />
+    </g>
+  ),
   // Lobby menu.
   bag: (
     <g>
@@ -128,6 +145,16 @@ const SHAPES = {
       <path d="M1.8 12 Q12 2 22.2 12 Q12 22 1.8 12 Z" />
       <circle cx="12" cy="12" r="4" fill="rgba(30,20,60,0.85)" stroke="none" />
       <circle cx="13.4" cy="10.6" r="1.3" fill="#fff" stroke="none" />
+    </g>
+  ),
+  star: <path d="M12 2.2 L14.9 8.6 L21.8 9.2 L16.6 13.8 L18.2 20.6 L12 17 L5.8 20.6 L7.4 13.8 L2.2 9.2 L9.1 8.6 Z" />,
+  // Two friends, one a step behind the other.
+  friends: (
+    <g>
+      <circle cx="16.4" cy="7.4" r="3" fill="rgba(255,255,255,0.75)" />
+      <path d="M12.6 19.6 Q12.4 12.4 16.4 12.4 Q21.8 12.4 21.6 19.6 Z" fill="rgba(255,255,255,0.75)" />
+      <circle cx="8.6" cy="8.2" r="3.5" />
+      <path d="M2.4 21.2 Q2.2 13.6 8.6 13.6 Q15 13.6 14.8 21.2 Z" />
     </g>
   ),
 }

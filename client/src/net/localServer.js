@@ -123,6 +123,10 @@ function startInline({ id, name, onEvent }, { GameHost, normalizeProfile, Player
       session.awardRound(result)
       save()
     },
+    onStar: (_cid, n, max) => {
+      session.awardStar(n, max)
+      save()
+    },
   })
 
   session.sendProfile()

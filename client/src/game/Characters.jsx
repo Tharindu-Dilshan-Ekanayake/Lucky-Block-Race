@@ -15,7 +15,7 @@ import {
   Vector3,
 } from 'three'
 
-import { LOBBY_SWORD, TEAMS } from '@shared/balance'
+import { FUN, LOBBY_SWORD, TEAMS, TITLES } from '@shared/balance'
 
 import { bubbleFor } from '../bloxity/chat'
 import { quickBubble } from '../net/quickChat'
@@ -24,7 +24,9 @@ import { getQuality } from '../store/quality'
 import { itemModel } from './art/items'
 import { avatarShown } from './avatar/state'
 import { HURT_MS, slash, slashAt, SWING_MS } from './avatar/avatarPose'
+import { flushInstances } from './instances'
 import { runtime } from './runtime'
+import { feedTrail } from './trailPool'
 
 /**
  * Every player and bot as a blocky figure: head, hair, eyes, body, arms and legs are
@@ -107,10 +109,13 @@ function limb(out, base, px, py, pz, rx, rz, w, h, d, ox = 0, oy = -h / 2, oz = 
 export default function Characters() {
   const { group, parts, hands, labels } = useMemo(() => {
     const g = new Group()
+    // Never moves: no matrix work for it (or, through it, its children) every frame.
+    g.matrixAutoUpdate = false
     const p = new InstancedMesh(partGeometry, partMaterial, MAX * PARTS)
     p.instanceMatrix.setUsage(DynamicDrawUsage)
     p.count = 0
     p.frustumCulled = false
+    p.matrixAutoUpdate = false
     const h = []
     for (let i = 0; i < MAX; i += 1) {
       const mesh = new Mesh(undefined, undefined)
@@ -132,9 +137,9 @@ export default function Characters() {
         const el = document.createElement('div')
         el.className = 'nameplate'
         el.style.display = 'none'
-        el.innerHTML = '<div class="np-bubble"></div><span class="np-lvl"></span><div class="np-name"></div>'
+        el.innerHTML = '<div class="np-bubble"></div><span class="np-lvl"></span><div class="np-name"></div><div class="np-title"></div>'
         layer.appendChild(el)
-        labels.push({ el, bubble: el.firstChild, lvl: el.children[1], name: el.lastChild, text: '', lvlText: '', bubbleText: '', shown: false })
+        labels.push({ el, bubble: el.firstChild, lvl: el.children[1], name: el.children[2], title: el.children[3], text: '', lvlText: '', titleKey: '', bubbleText: '', shown: false })
       }
     }
     return () => {
@@ -143,7 +148,7 @@ export default function Characters() {
     }
   }, [labels])
 
-  useFrame(({ camera, size }) => {
+  useFrame(({ camera, size }, dt) => {
     const now = performance.now()
     const q8 = getQuality()
     let n = 0
@@ -152,6 +157,8 @@ export default function Characters() {
       const c = list[i]
       const label = labels[i]
       if (label) placeLabel(label, c, camera, size, q8.remoteNameDistance, now)
+      // Their trail (none on LOW: no particles there).
+      if (c.trail && q8.particles) feedTrail(c, c.trail, dt, now)
       // Drawn as their Bloxity avatar (avatar/Avatars.jsx): only the name label here.
       if (avatarShown.has(c.self ? 'self' : c.eid)) {
         hands[i].visible = false
@@ -171,7 +178,9 @@ export default function Characters() {
       // Root: feet at (x, y, z), facing yaw.
       tmp.position.set(c.x, c.y + bob, c.z)
       tmp.rotation.set(0, c.yaw, 0)
-      tmp.scale.set(1, 1, 1)
+      // Giant mode (a lucky surprise): grows and shrinks back smoothly.
+      c.giantScale = (c.giantScale || 1) + (((c.giantUntil || 0) > now ? FUN.giantScale : 1) - (c.giantScale || 1)) * 0.12
+      tmp.scale.setScalar(c.giantScale)
       tmp.updateMatrix()
       root.copy(tmp.matrix)
 
@@ -237,7 +246,7 @@ export default function Characters() {
         }
         // Sprites are drawn blade-up-right: turned edge-on so the blade points ahead,
         // with the handle (bottom-left of the sprite) in the hand.
-        const size = model.block ? 0.28 : 0.62
+        const size = model.block ? 0.36 : 0.82
         if (model.block) {
           tmp.position.set(0, -0.62, -0.1)
           tmp.rotation.set(0, 0.6, 0)
@@ -248,6 +257,8 @@ export default function Characters() {
         tmp.scale.set(size, size, size)
         tmp.updateMatrix()
         hand.matrix.multiplyMatrices(handMatrix, tmp.matrix)
+        // Set by hand: its world matrix follows only when asked to.
+        hand.matrixWorldNeedsUpdate = true
         hand.visible = true
       } else {
         hand.visible = false
@@ -261,9 +272,7 @@ export default function Characters() {
         label.shown = false
       }
     }
-    parts.count = n
-    parts.instanceMatrix.needsUpdate = true
-    if (parts.instanceColor) parts.instanceColor.needsUpdate = true
+    flushInstances(parts, n)
   })
 
   return <primitive object={group} />
@@ -295,7 +304,9 @@ function drawList(maxDist, camera) {
     e.walkPhase = p.walkPhase
     e.swingAt = runtime.swingAt
     e.hurtAt = runtime.hurtAt
+    e.giantUntil = runtime.giantUntil
     e.sword = game.profile.sword
+    e.trail = game.profile.trail || null
     list.push(selfEntry)
   }
   return list
@@ -344,6 +355,14 @@ function placeLabel(label, c, camera, size, maxDist, now) {
     label.lvlText = lvl
     label.lvl.textContent = lvl
     label.lvl.style.display = lvl ? 'inline-block' : 'none'
+  }
+  // The title they wear, in its colour, under the name.
+  const titleKey = c.title && TITLES[c.title] ? c.title : ''
+  if (label.titleKey !== titleKey) {
+    label.titleKey = titleKey
+    label.title.textContent = titleKey ? TITLES[titleKey].name : ''
+    label.title.style.color = titleKey ? TITLES[titleKey].color : ''
+    label.title.style.display = titleKey ? 'block' : 'none'
   }
   // Team modes: the label wears the team colour (teammates also get a marker).
   const team = runtime.teamSize > 1 && runtime.zone !== 'lobby' ? c.team ?? -1 : -1

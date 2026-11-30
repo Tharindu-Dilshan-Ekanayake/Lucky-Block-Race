@@ -3,11 +3,13 @@ import {
   applyAdReward,
   applyGemGrant,
   applyRoundResult,
+  applyStar,
   claimDaily,
   createSession,
   equip,
   openCase,
   refreshQuests,
+  unlockTitles,
 } from './logic.js'
 
 /**
@@ -38,7 +40,15 @@ export class PlayerSession {
   }
 
   look() {
-    return { sword: this.profile.sword, level: this.profile.level, vip: Boolean(this.profile.passes.vip) }
+    const p = this.profile
+    return { sword: p.sword, level: p.level, vip: Boolean(p.passes.vip), title: p.title || null, trail: p.trail || null }
+  }
+
+  /** Titles just earned: a "new title" moment for each, and everyone sees the one worn. */
+  announceTitles(ids) {
+    if (!ids?.length) return
+    for (const id of ids) this.emit('titleUnlocked', { id })
+    this.onLook(this.look())
   }
 
   /** Lobby actions from the client. Unknown types are ignored. */
@@ -52,11 +62,14 @@ export class PlayerSession {
           return
         }
         this.emit('caseResult', result)
+        this.announceTitles(unlockTitles(p))
         this.sendProfile()
         return
       }
       case 'equip': {
-        if (equip(p, payload.kind, payload.id)) {
+        // Titles and trails can be taken off (null); a sword is always worn.
+        const id = (payload.kind === 'title' || payload.kind === 'trail') && !payload.id ? null : payload.id
+        if (equip(p, payload.kind, id)) {
           this.onLook(this.look())
           this.sendProfile()
         }
@@ -66,6 +79,7 @@ export class PlayerSession {
         const result = claimDaily(p, now)
         if (result.ok) {
           this.emit('reward', { label: `Day ${result.streak} reward: +${result.cash} cash` })
+          this.announceTitles(unlockTitles(p))
           this.sendProfile()
         }
         return
@@ -96,6 +110,20 @@ export class PlayerSession {
       this.emit('levelUp', { ups: r.levelUps })
       this.onLook(this.look())
     }
+    this.announceTitles(r.newTitles)
+    this.sendProfile()
+    return r
+  }
+
+  /** A lucky star picked up in the lobby (the host keeps the per-round limit): `n` of `max` this round. */
+  awardStar(n, max) {
+    const r = applyStar(this.profile, this.rand)
+    this.emit('starReward', { cash: r.cash, xp: r.xp, n, max })
+    if (r.levelUps.length) {
+      this.emit('levelUp', { ups: r.levelUps })
+      this.onLook(this.look())
+    }
+    this.announceTitles(r.newTitles)
     this.sendProfile()
     return r
   }

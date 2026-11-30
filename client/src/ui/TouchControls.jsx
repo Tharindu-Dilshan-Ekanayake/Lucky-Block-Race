@@ -52,6 +52,8 @@ function actionFor(item) {
       return { icon: 'ball', label: 'THROW', color: '70,170,200' }
     case 'bow':
       return { icon: 'bow', label: 'SHOOT', color: '150,100,50' }
+    case 'build':
+      return { icon: 'cube', label: 'BUILD', color: '220,140,40' }
     default:
       return null
   }
@@ -61,12 +63,15 @@ export default function TouchControls() {
   const [enabled, setEnabled] = useState(isTouchDevice)
   const zone = useGame((s) => s.zone)
   const panel = useGame((s) => s.panel)
+  const flying = useGame((s) => s.zone === 'spec' && s.spectateFree)
   const heldId = useGame((s) => s.me.inv[s.me.sel]?.id)
   const [sneak, setSneak] = useState(false)
   const [held, setHeld] = useState({})
   const stick = useRef({ id: null, ox: 0, oy: 0 })
   const look = useRef({ id: null, x: 0, y: 0 })
+  /** Where the stick is (set when a thumb lands and lifts); the knob itself moves through `knobRef`. */
   const [knob, setKnob] = useState(null)
+  const knobRef = useRef(null)
 
   // A finger on the screen: touch controls. A real mouse moving or clicking, or a key:
   // back to the mouse and keyboard (pointer events say which made them; a phone's taps
@@ -122,7 +127,7 @@ export default function TouchControls() {
       const left = t.clientX < window.innerWidth * 0.45
       if (left && stick.current.id === null) {
         stick.current = { id: t.identifier, ox: t.clientX, oy: t.clientY }
-        setKnob({ ox: t.clientX, oy: t.clientY, dx: 0, dy: 0 })
+        setKnob({ ox: t.clientX, oy: t.clientY })
       } else if (!left && look.current.id === null) {
         look.current = { id: t.identifier, x: t.clientX, y: t.clientY }
       }
@@ -141,7 +146,9 @@ export default function TouchControls() {
         }
         runtime.input.joyX = dx / STICK
         runtime.input.joyY = -dy / STICK
-        setKnob({ ox: s.ox, oy: s.oy, dx, dy })
+        // Straight onto the knob: a thumb sends 60-120 moves a second, too many to
+        // re-render the controls for each.
+        if (knobRef.current) knobRef.current.style.transform = `translate(${dx}px, ${dy}px)`
       } else if (t.identifier === look.current.id) {
         const sens = useGame.getState().settings.sensitivity
         runtime.input.lookX += (t.clientX - look.current.x) * LOOK_SPEED * sens
@@ -222,7 +229,7 @@ export default function TouchControls() {
       {/* The stick: where it rests until you touch, then under your thumb. */}
       {knob ? (
         <div className="pointer-events-none absolute" style={{ left: knob.ox - STICK, top: knob.oy - STICK, width: STICK * 2, height: STICK * 2, borderRadius: '50%', background: 'radial-gradient(circle, rgba(255,255,255,0.08), rgba(255,255,255,0.2))', border: '3px solid rgba(255,255,255,0.45)' }}>
-          <div className="absolute" style={{ left: STICK - 28 + knob.dx, top: STICK - 28 + knob.dy, width: 56, height: 56, borderRadius: '50%', background: 'radial-gradient(circle at 35% 30%, #ffffff, #cfd8ff)', border: '3px solid rgba(13,10,24,0.6)', boxShadow: '0 4px 0 rgba(0,0,0,0.3)' }} />
+          <div ref={knobRef} className="absolute" style={{ left: STICK - 28, top: STICK - 28, willChange: 'transform', width: 56, height: 56, borderRadius: '50%', background: 'radial-gradient(circle at 35% 30%, #ffffff, #cfd8ff)', border: '3px solid rgba(13,10,24,0.6)', boxShadow: '0 4px 0 rgba(0,0,0,0.3)' }} />
         </div>
       ) : (
         <div className="stick-ghost pointer-events-none absolute flex items-center justify-center" style={{ left: 28, bottom: 28, width: STICK * 2, height: STICK * 2, borderRadius: '50%', border: '3px dashed rgba(255,255,255,0.35)', background: 'rgba(255,255,255,0.06)' }}>
@@ -236,8 +243,14 @@ export default function TouchControls() {
         {/* Jump: the biggest, under your thumb's resting spot. */}
         <button type="button" className={`tbtn absolute ${held.jump ? 'held' : ''}`} style={{ ...face(108, '74,160,60'), right: 0, bottom: 0 }} {...hold('jump')}>
           <GameIcon name="up" size={40} />
-          {label('JUMP')}
+          {label(flying ? 'UP' : 'JUMP')}
         </button>
+        {flying && (
+          <button type="button" className={`tbtn absolute ${held.sneak ? 'held' : ''}`} style={{ ...face(88, '75,85,99', 0.8), right: u(118), bottom: u(4) }} {...hold('sneak')}>
+            <GameIcon name="down" size={32} />
+            {label('DOWN', 12)}
+          </button>
+        )}
         {zone === 'match' && (
           <>
             <button type="button" className={`tbtn absolute ${held.attack ? 'held' : ''}`} style={{ ...face(96, '216,68,58'), right: u(118), bottom: u(4) }} {...hold('attack', true)}>

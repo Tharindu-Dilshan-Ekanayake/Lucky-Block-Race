@@ -65,6 +65,21 @@ export const B = {
   CHECKER: 53,
   PORTAL: 54,
   BARRIER: 55,
+  // Race course features (and a lucky surprise).
+  JUMP_PAD: 56,
+  SPEED_STRIP: 57,
+  GEL: 58,
+  // The lobby village.
+  BLOSSOM: 59,
+  MUSHROOM: 60,
+  ROOF_RED: 61,
+  ROOF_TEAL: 62,
+  PLASTER: 63,
+  FLOWER_PINK: 64,
+  FLOWER_BLUE: 65,
+  FLOWER_WHITE: 66,
+  HAY: 67,
+  PUMPKIN: 68,
 }
 
 /** Lane colours in course order: the floor and rail block of each lane. */
@@ -137,6 +152,24 @@ BLOCKS[B.CHECKER] = def('Checkpoint', 'checker', Infinity, null)
 BLOCKS[B.PORTAL] = def('Finish Portal', 'portal', Infinity, null, { solid: false, render: 'cutout', glow: true, ghost: true })
 /** Invisible wall above the lane rails: keeps everyone (and their reach) in their own lane. */
 BLOCKS[B.BARRIER] = { name: 'Barrier', tex: [null, null, null], hard: Infinity, drop: null, solid: true, render: 'none' }
+// Part of the course, so unbreakable like the lane floor. physics.js reads `pad`, `gel`, `speed`.
+/** Throws you high into the air (over the wall after it). */
+BLOCKS[B.JUMP_PAD] = def('Jump Pad', ['pad_top', 'stone_bricks', 'stone_bricks'], Infinity, null, { pad: true })
+/** You run faster on it. */
+BLOCKS[B.SPEED_STRIP] = def('Speed Strip', ['speed_top', 'stone', 'stone'], Infinity, null, { speed: 1.6 })
+/** Bounces you back up when you land on it hard. */
+BLOCKS[B.GEL] = def('Bounce Gel', 'gel', Infinity, null, { gel: true })
+// The lobby village's blocks (nobody can edit the lobby; they break like their look-alikes).
+BLOCKS[B.BLOSSOM] = def('Blossom Leaves', 'blossom', 0.2, null, { render: 'cutout' })
+BLOCKS[B.MUSHROOM] = def('Mushroom Cap', 'mushroom', 0.4, null)
+BLOCKS[B.ROOF_RED] = def('Red Roof Tiles', 'roof_red', 1, null)
+BLOCKS[B.ROOF_TEAL] = def('Teal Roof Tiles', 'roof_teal', 1, null)
+BLOCKS[B.PLASTER] = def('Plaster', 'plaster', 0.8, null)
+BLOCKS[B.FLOWER_PINK] = def('Pink Tulip', 'flower_pink', 0, null, { solid: false, render: 'cross' })
+BLOCKS[B.FLOWER_BLUE] = def('Cornflower', 'flower_blue', 0, null, { solid: false, render: 'cross' })
+BLOCKS[B.FLOWER_WHITE] = def('Daisy', 'flower_white', 0, null, { solid: false, render: 'cross' })
+BLOCKS[B.HAY] = def('Hay Bale', ['hay_top', 'hay_side', 'hay_top'], 0.5, null)
+BLOCKS[B.PUMPKIN] = def('Pumpkin', ['pumpkin_top', 'pumpkin_side', 'pumpkin_top'], 0.6, null)
 
 export const isSolidBlock = (id) => Boolean(BLOCKS[id]?.solid)
 export const isLucky = (id) => Boolean(BLOCKS[id]?.lucky)

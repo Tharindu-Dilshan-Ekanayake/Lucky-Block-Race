@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
 
+import { REWARDS, TITLES } from '@shared/balance'
+
 import { exitPointerLock } from '../game/input'
 import { actions } from '../net/actions'
 import { useGame } from '../store/game'
-import { u, useCountUp } from './format'
+import { useQuality } from '../store/quality'
+import { formatClock, u, useCountUp } from './format'
+import GameIcon from './GameIcon'
 import { Button, Fancy } from './kit'
 import { t } from './i18n'
 
@@ -18,14 +22,21 @@ const HOW = {
   spider: 'Bitten by spiders',
 }
 
+const MEDAL_NAME = { gold: 'GOLD', silver: 'SILVER', bronze: 'BRONZE' }
+
 /**
  * The end of your round: knocked out (with your place and what you earned, and the
- * choice to watch the rest or go back), or the win.
+ * choice to watch the rest or go back), or the win - a gold-framed card with a trophy
+ * crest, light turning behind it and confetti (not on LOW), what you earned popping in as
+ * coloured chips one after another, and a bar running down to the lobby.
  */
 export default function ResultOverlay() {
   const result = useGame((s) => s.result)
   const reward = useGame((s) => s.roundReward)
   const fighters = useGame((s) => s.phase.fighters)
+  const phaseName = useGame((s) => s.phase.phase)
+  const endsAt = useGame((s) => s.phase.endsAt)
+  const party = useQuality((s) => s.settings.particles)
   // "Spectate" hides this card for this result only; a new result shows again.
   const [hiddenFor, setHiddenFor] = useState(null)
 
@@ -48,16 +59,33 @@ export default function ResultOverlay() {
   }
 
   return (
-    <div className="fade-in absolute inset-0 z-20 flex items-center justify-center" style={{ background: win ? 'rgba(40,30,0,0.35)' : 'rgba(40,0,0,0.35)' }}>
-      {win && <Confetti />}
-      <div className="mc-panel pop-in flex flex-col items-center text-center" style={{ padding: `${u(22)} ${u(36)}`, gap: u(10), minWidth: u(420) }}>
+    <div
+      className="fade-in absolute inset-0 z-20 flex items-center justify-center"
+      style={{ background: win ? 'radial-gradient(circle at 50% 45%, rgba(255, 196, 60, 0.3), rgba(28, 14, 0, 0.6) 72%)' : 'radial-gradient(circle at 50% 45%, rgba(255, 70, 60, 0.18), rgba(30, 0, 10, 0.62) 72%)' }}
+    >
+      {win && party && <Confetti />}
+      <div className={`result-card ${win ? 'win' : 'lose'} pop-in`} style={{ padding: `${u(win ? 8 : 20)} ${u(30)} ${u(20)}`, gap: u(10), minWidth: u(440), marginTop: win ? u(40) : 0 }}>
+        {win && (
+          <div className="result-crest">
+            {party && <div className="result-rays" />}
+            <span className="result-crest-plate" />
+            <span className="result-crest-icon">
+              <GameIcon name="trophy" size={46} color="#ffe27a" />
+            </span>
+          </div>
+        )}
         <div className={win ? 'victory-title' : 'shake-in'}>
           <Fancy size={56} from={win ? '#fff7b0' : '#ffd0c4'} to={win ? '#ffb21a' : '#ff3a2a'}>
             {win ? t('VICTORY!') : t('ELIMINATED')}
           </Fancy>
         </div>
+        {win && fighters > 1 && (
+          <div className="txt-o" style={{ fontSize: u(18), color: '#ffe9a8', marginTop: u(-4) }}>
+            {t('#1 of {n} - nobody could stop you!', { n: fighters })}
+          </div>
+        )}
         {dead && (
-          <div className="txt-o" style={{ fontSize: u(20), color: '#e6dcff' }}>
+          <div className="txt-o" style={{ fontSize: u(20), color: '#ffd9cf' }}>
             {result.by ? `by ${result.by}` : HOW[result.how] || 'Better luck next round'}
           </div>
         )}
@@ -71,33 +99,34 @@ export default function ResultOverlay() {
             #{result.placement} of {fighters}
           </div>
         )}
-        {reward && (
-          <div className="flex flex-col items-center" style={{ gap: u(2) }}>
-            <RollingCash value={reward.cash} />
-            <div className="txt-o" style={{ fontSize: u(16), color: '#cfc6ee' }}>
-              {reward.kills} kill{reward.kills === 1 ? '' : 's'}
-              {reward.win ? ' · +1 win' : ''}
-            </div>
-            {reward.xp > 0 && (
-              <div className="txt-o" style={{ fontSize: u(18), color: '#7cf0ff', fontWeight: 700 }}>
-                +{reward.xp} XP{reward.quests?.length ? ` · ${reward.quests.length} quest${reward.quests.length === 1 ? '' : 's'} done!` : ''}
-              </div>
-            )}
+        {(result.placement === 2 || result.placement === 3) && !win && (
+          <div className="txt-o" style={{ fontSize: u(20), color: '#ffd23b', fontWeight: 700 }}>
+            {`${t('TOP 3!')} +$${REWARDS.placement[result.placement - 1]} ${t('bonus')}`}
           </div>
         )}
+        {reward && <RewardChips reward={reward} />}
         {dead && (
           <div className="flex" style={{ gap: u(12), marginTop: u(8) }}>
             <Button color="#3a6fd8" style={{ padding: `${u(8)} ${u(22)}`, fontSize: u(20) }} onClick={() => setHiddenFor(result)}>
               {t('SPECTATE')}
             </Button>
-            <Button color="#4a8f2c" style={{ padding: `${u(8)} ${u(22)}`, fontSize: u(20) }} onClick={() => actions.toLobby()}>
-              {t('LOBBY')}
+            <Button color="#3fae4a" className="bob" style={{ padding: `${u(8)} ${u(22)}`, fontSize: u(20) }} onClick={() => actions.toLobby()}>
+              {t('NEXT ROUND')}
             </Button>
           </div>
         )}
+        {dead && (
+          <div className="txt-o" style={{ fontSize: u(14), color: '#e9d9ee' }}>
+            {t('Wait in the lobby for the next round - and pop its lucky blocks meanwhile!')}
+          </div>
+        )}
         {win && (
-          <div className="txt-o" style={{ fontSize: u(16), color: '#cfc6ee' }}>
-            {t('Back to the lobby in a moment…')}
+          <div className="flex w-full flex-col items-center" style={{ gap: u(6), marginTop: u(4) }}>
+            {/* Restarted when the round's end (and so the time left) is known. */}
+            {phaseName === 'ended' && <LobbyBar key={endsAt} endsAt={endsAt} />}
+            <div className="txt-o" style={{ fontSize: u(15), color: '#e7dcff' }}>
+              {t('Back to the lobby in a moment…')}
+            </div>
           </div>
         )}
       </div>
@@ -105,11 +134,48 @@ export default function ResultOverlay() {
   )
 }
 
+/** What the round paid, as chips popping in one after another. */
+function RewardChips({ reward }) {
+  const chips = [
+    { tone: 'cash', icon: <span className="chip-coin">$</span>, body: <RollingCash value={reward.cash} /> },
+    reward.xp > 0 && { tone: 'xp', icon: <span className="chip-badge">XP</span>, body: `+${reward.xp}` },
+    { tone: 'kills', icon: <GameIcon name="sword" size={20} />, body: `${reward.kills} ${reward.kills === 1 ? t('kill') : t('kills')}` },
+    reward.win && { tone: 'win', icon: <GameIcon name="trophy" size={20} color="#fff3b0" />, body: t('+1 win') },
+    reward.medal && {
+      tone: reward.medal,
+      icon: <span className="chip-medal" />,
+      body: `${t(MEDAL_NAME[reward.medal] || '')} ${reward.raceMs ? formatClock(reward.raceMs) : ''}${reward.newBest ? ` · ${t('NEW BEST!')}` : ''}`,
+    },
+    reward.levelUps?.length > 0 && { tone: 'level', icon: <GameIcon name="up" size={20} />, body: t('LEVEL {n}!', { n: reward.level }) },
+    reward.quests?.length > 0 && { tone: 'quest', icon: <GameIcon name="scroll" size={20} />, body: reward.quests.length === 1 ? t('1 quest done!') : t('{n} quests done!', { n: reward.quests.length }) },
+    // Titles this round earned.
+    ...(reward.newTitles || [])
+      .filter((id) => TITLES[id])
+      .map((id) => ({ tone: 'title', key: `title-${id}`, icon: <GameIcon name="trophy" size={20} color="#fff3b0" />, body: t('NEW TITLE: {name}', { name: TITLES[id].name }) })),
+  ].filter(Boolean)
+  return (
+    <div className="flex flex-wrap justify-center" style={{ gap: u(8), maxWidth: u(480), marginTop: u(2) }}>
+      {chips.map((c, i) => (
+        <span key={c.key || c.tone} className={`reward-chip txt-o ${c.tone}`} style={{ animationDelay: `${0.25 + i * 0.12}s` }}>
+          <span className="chip-icon">{c.icon}</span>
+          {c.body}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 function RollingCash({ value }) {
   const shown = useCountUp(value, 900, 0)
+  return <span>+${shown}</span>
+}
+
+/** Runs down to the trip back to the lobby (one CSS animation: nothing re-renders meanwhile). */
+function LobbyBar({ endsAt }) {
+  const [ms] = useState(() => Math.max(300, endsAt - performance.now()))
   return (
-    <div className="txt-o" style={{ fontSize: u(30), color: '#7cff6b', fontWeight: 700 }}>
-      +${shown}
+    <div className="lobby-bar">
+      <span style={{ animationDuration: `${ms}ms` }} />
     </div>
   )
 }

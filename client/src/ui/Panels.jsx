@@ -6,6 +6,7 @@ import { DailyPanel, LeaderboardsPanel, QuestsPanel, ShopPanel } from './panels/
 import { SettingsPanel } from './panels/Options'
 import { ModesPanel } from './hud/Lobby'
 import { BagPanel } from './panels/Bag'
+import { FriendsPanel } from './panels/Friends'
 import { t } from './i18n'
 
 /**
@@ -25,8 +26,8 @@ export default function Panels() {
 
 function PanelBody({ panel }) {
   const close = useGame((s) => s.closePanel)
-  const titles = { cases: 'CASES', backpack: 'BACKPACK', shop: 'SHOP', daily: 'DAILY REWARD', quests: 'LEVEL & QUESTS', leaderboards: 'TOP PLAYERS', settings: 'SETTINGS', modes: 'CHOOSE YOUR MODE', bag: 'BAG' }
-  const Body = { cases: CasesPanel, backpack: BackpackPanel, shop: ShopPanel, daily: DailyPanel, quests: QuestsPanel, leaderboards: LeaderboardsPanel, settings: SettingsPanel, modes: ModesPanel, bag: BagPanel }[panel]
+  const titles = { cases: 'CASES', backpack: 'BACKPACK', shop: 'SHOP', daily: 'DAILY REWARD', quests: 'LEVEL & QUESTS', leaderboards: 'TOP PLAYERS', settings: 'SETTINGS', modes: 'CHOOSE YOUR MODE', bag: 'BAG', friends: 'PLAY WITH FRIENDS' }
+  const Body = { cases: CasesPanel, backpack: BackpackPanel, shop: ShopPanel, daily: DailyPanel, quests: QuestsPanel, leaderboards: LeaderboardsPanel, settings: SettingsPanel, modes: ModesPanel, bag: BagPanel, friends: FriendsPanel }[panel]
   if (!Body) return null
   return (
     <div className="panel-wrap absolute inset-0 z-30 flex items-center justify-center bg-black/45" onPointerDown={(e) => e.target === e.currentTarget && close()}>

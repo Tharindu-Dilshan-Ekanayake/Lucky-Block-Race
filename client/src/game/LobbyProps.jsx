@@ -4,11 +4,14 @@ import {
   BoxGeometry,
   CanvasTexture,
   Color,
+  DynamicDrawUsage,
   Float32BufferAttribute,
   Group,
+  InstancedMesh,
   LinearFilter,
   Mesh,
   MeshBasicMaterial,
+  Object3D,
   PlaneGeometry,
   SRGBColorSpace,
   Sprite,
@@ -16,15 +19,20 @@ import {
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
-import { CASES } from '@shared/balance'
+import { CASES, STARS } from '@shared/balance'
 
 import { useGame } from '../store/game'
-import { itemModel } from './art/items'
+import { itemModel, starModel } from './art/items'
+import { flushInstances } from './instances'
+import { runtime } from './runtime'
 import { lobbyLayout } from './world'
 
+// Scratch for placing the lucky stars, reused every frame.
+const starDummy = new Object3D()
+
 /**
- * The lobby's set dressing: a toy-chest case floating over each case stall with its
- * name and price, the diamond shop's best items turning over the runway's pedestals, the
+ * The lobby's set dressing: a toy-chest case floating in each case stall with its name
+ * and price over the roof, the diamond shop's best items turning over the plaza's pots, the
  * game's title over the start line, and the leaderboard wall. Mounted only while you're
  * in the lobby.
  */
@@ -135,6 +143,8 @@ export default function LobbyProps() {
 
   const scene = useMemo(() => {
     const group = new Group()
+    // Never moves: no matrix work for it (or, through it, its children) every frame.
+    group.matrixAutoUpdate = false
     const caseMat = new MeshBasicMaterial({ vertexColors: true })
     const cases = []
     const textures = []
@@ -148,10 +158,11 @@ export default function LobbyProps() {
       textures.push(tex)
       const label = new Sprite(new SpriteMaterial({ map: tex, transparent: true, depthWrite: false }))
       label.scale.set(3.2, 1.6, 1)
-      label.position.set(st.x, st.y + 5.8, st.z)
+      // Over the stall's roof (the layout says how high), or 5.8 above the case.
+      label.position.set(st.x, st.labelY ?? st.y + 5.8, st.z)
       group.add(label)
     }
-    // The diamond shop's best, turning slowly over the runway's pedestals.
+    // The diamond shop's best, turning slowly over the plaza's flower pots.
     const showcase = ['blaze_sword', 'lucky_set', 'diamond_sword', 'bow']
     const items = (layout.pedestals || []).map((p, i) => {
       const model = itemModel(showcase[i % showcase.length])
@@ -180,7 +191,17 @@ export default function LobbyProps() {
     board.position.set(layout.board.x, layout.board.y, layout.board.z)
     board.rotation.y = layout.board.ry || 0
     group.add(board)
-    return { group, cases, items, textures, boardCanvas, boardTex, board, caseMat, title, titleY: title.position.y }
+
+    // The lucky stars to pick up while you wait: one instanced mesh, at most STARS.max.
+    const star = starModel()
+    const stars = new InstancedMesh(star.geometry, star.material, STARS.max)
+    stars.instanceMatrix.setUsage(DynamicDrawUsage)
+    stars.count = 0
+    stars.visible = false
+    stars.frustumCulled = false
+    stars.matrixAutoUpdate = false
+    group.add(stars)
+    return { group, cases, items, textures, boardCanvas, boardTex, board, caseMat, title, titleY: title.position.y, stars }
   }, [layout])
 
   useEffect(() => {
@@ -201,6 +222,8 @@ export default function LobbyProps() {
       scene.board.geometry.dispose()
       scene.board.material.dispose()
       scene.group.traverse((o) => o.isSprite && o.material.dispose())
+      // Its own instance buffer only: the star model is shared.
+      scene.stars.dispose()
     },
     [scene],
   )
@@ -219,6 +242,22 @@ export default function LobbyProps() {
     scene.title.position.y = scene.titleY + Math.sin(t * 1.3) * 0.35
     const breathe = 1 + Math.sin(t * 2.6) * 0.025
     scene.title.scale.set(12 * breathe, 3.75 * breathe, 1)
+
+    // Lucky stars: turning and bobbing over the path, popping up when they appear.
+    let n = 0
+    const nowMs = t * 1000
+    for (const s of runtime.stars.values()) {
+      if (n >= STARS.max) break
+      const age = s.at ? (nowMs - s.at) / 320 : 1
+      const pop = age >= 1 ? 1 : Math.max(0, age) * (1 + Math.sin(Math.max(0, age) * Math.PI) * 0.5)
+      starDummy.position.set(s.x, s.y + 0.95 + Math.sin(t * 2.4 + s.id) * 0.12, s.z)
+      starDummy.rotation.set(0, t * 2.2 + s.id, 0)
+      starDummy.scale.setScalar(0.85 * pop)
+      starDummy.updateMatrix()
+      scene.stars.setMatrixAt(n, starDummy.matrix)
+      n += 1
+    }
+    flushInstances(scene.stars, n)
   })
 
   return <primitive object={scene.group} />

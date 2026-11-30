@@ -2,7 +2,7 @@ import { useFrame } from '@react-three/fiber'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Mesh, Vector3 } from 'three'
 
-import { LOBBY_SWORD } from '@shared/balance'
+import { FUN, LOBBY_SWORD } from '@shared/balance'
 
 import { useBloxity } from '../../bloxity/BloxityContext'
 import ErrorBoundary from '../../ui/ErrorBoundary'
@@ -37,7 +37,8 @@ export default function Avatars() {
     const refresh = () => {
       const q = getQuality()
       const slotsFree = Math.max(0, q.avatarCount - 1)
-      const b = runtime.player.body
+      // Nearest to where you look from: your body, or the camera while watching.
+      const b = runtime.zone === 'spec' ? runtime.view : runtime.player.body
       // Real players before bots, then nearest first; bots only where the preset allows.
       const ranked = [...runtime.remotes.values()]
         .map((r) => ({ r, d: Math.hypot(r.x - b.x, r.z - b.z) }))
@@ -102,6 +103,8 @@ function AvatarSlot({ id, equipped, proportions, local = false }) {
   const motion = useRef({ walkPhase: 0, speed: 0, anim: 0, swingT: -1, hurt: 0, holding: false, pitch: 0, time: 0, seed: (Number(id) || 7) * 1.37 })
   /** Whether the body is posed this frame (see the frame loop). */
   const active = useRef(true)
+  /** Current size (giant mode grows it, smoothly). */
+  const giant = useRef(1)
   const frame = useRef(0)
   const [ready, setReady] = useState(false)
   const itemMesh = useMemo(() => {
@@ -110,7 +113,7 @@ function AvatarSlot({ id, equipped, proportions, local = false }) {
     return m
   }, [])
   /** Your own body's state each frame (reused; nothing allocated in the loop). */
-  const selfSrc = useMemo(() => ({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0, anim: 0, speed: 0, walkPhase: 0, swingAt: 0, hurtAt: 0 }), [])
+  const selfSrc = useMemo(() => ({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0, anim: 0, speed: 0, walkPhase: 0, swingAt: 0, hurtAt: 0, giantUntil: 0 }), [])
 
   const onReady = useCallback(() => {
     setReady(true)
@@ -118,7 +121,7 @@ function AvatarSlot({ id, equipped, proportions, local = false }) {
   }, [id])
   useEffect(() => () => avatarShown.delete(id), [id])
 
-  useFrame(({ camera }) => {
+  useFrame(({ camera }, rawDt) => {
     const g = outer.current
     if (!g) return
     const now = performance.now()
@@ -140,6 +143,7 @@ function AvatarSlot({ id, equipped, proportions, local = false }) {
       src.walkPhase = p.walkPhase
       src.swingAt = runtime.swingAt
       src.hurtAt = runtime.hurtAt
+      src.giantUntil = runtime.giantUntil
       held = runtime.zone === 'match' ? runtime.me.inv?.[runtime.me.sel]?.id || 'fist' : runtime.zone === 'lobby' ? LOBBY_SWORD : 'fist'
       sword = getGame().profile.sword
     } else {
@@ -168,7 +172,8 @@ function AvatarSlot({ id, equipped, proportions, local = false }) {
     // Near: every frame. Further: every other frame. Far: every third (LOW poses fewer).
     const q = getQuality()
     const every = dist < q.avatarPoseFull ? 1 : dist < q.avatarPoseHalf ? 2 : 3
-    active.current = g.visible && !behind && frame.current % every === 0
+    // Just hit by you: frozen for a blink (hit-stop), then on with the knockback.
+    active.current = g.visible && !behind && frame.current % every === 0 && !(now < (src.hitStopUntil || 0))
     // Not posed this frame: three needn't walk its ~60 bones either (the pose and place
     // are exactly last frame's).
     g.matrixWorldAutoUpdate = active.current
@@ -176,6 +181,10 @@ function AvatarSlot({ id, equipped, proportions, local = false }) {
     g.position.set(src.x, src.y, src.z)
     // The rig faces +Z; the game's characters face -Z at yaw 0.
     g.rotation.y = src.yaw + Math.PI
+    // Giant mode (a lucky surprise): grows and shrinks back smoothly.
+    const grow = (src.giantUntil || 0) > now ? FUN.giantScale : 1
+    giant.current += (grow - giant.current) * Math.min(1, rawDt * 6)
+    g.scale.setScalar(giant.current)
     const m = motion.current
     m.walkPhase = src.walkPhase
     m.speed = src.speed
@@ -195,10 +204,11 @@ function AvatarSlot({ id, equipped, proportions, local = false }) {
         itemMesh.geometry = model.geometry
         itemMesh.material = model.material
       }
-      const size = model.block ? 0.28 : 0.72
+      // Big enough to read from across the arena.
+      const size = model.block ? 0.36 : 0.92
       itemMesh.scale.setScalar(size)
       if (model.block) {
-        itemMesh.position.set(0, -0.08, 0.1)
+        itemMesh.position.set(0, -0.1, 0.12)
         itemMesh.rotation.set(0, 0.6, 0)
       } else {
         // Sprites are drawn blade up-right: turned so that, with the arm hanging, the

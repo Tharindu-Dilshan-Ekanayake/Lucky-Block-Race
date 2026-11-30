@@ -84,7 +84,12 @@ function build(world, chunk) {
 const MAX_IN_FLIGHT = 6
 
 export default function Terrain() {
-  const group = useMemo(() => new Group(), [])
+  const group = useMemo(() => {
+    const g = new Group()
+    // Never moves: no matrix work for it (or, through it, its children) every frame.
+    g.matrixAutoUpdate = false
+    return g
+  }, [])
 
   useEffect(() => {
     materials()

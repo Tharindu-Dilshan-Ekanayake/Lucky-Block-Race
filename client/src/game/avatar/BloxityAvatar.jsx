@@ -201,6 +201,10 @@ export default function BloxityAvatar({ equipped, proportions, motionRef, handRe
       // Proportions reset every bone to its rest pose; the pose rotates on top.
       applyProportions(rig, custom ? null : proportionsRef.current)
       if (motionRef?.current) animateRig(rig, motionRef.current, 1 / fit.scale)
+      // Hit: a white flash in the first moment of the flinch (motion.hurt runs 1 -> 0).
+      const body = bodyRef.current
+      const hurt = motionRef?.current?.hurt || 0
+      if (body?.material?.emissive) body.material.emissive.setScalar(hurt > 0.7 ? ((hurt - 0.7) / 0.3) * 0.75 : 0)
       placeFollowers(rig)
       if (handRef?.current) placeHand(rig, handRef.current)
     } catch {

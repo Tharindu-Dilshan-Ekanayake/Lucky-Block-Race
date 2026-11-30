@@ -4,8 +4,8 @@ import { test } from 'node:test'
 import { ARMOR, armorPoints, BAG_SIZE, BATTLE, HOTBAR, BRUTE, casePool, MOB_KINDS, MOBS, fullSet, CASES, ITEMS, LAVA, lavaHeight, LUCKY_LOOT, MODES, RACE, ROUND, rollLucky } from '../../shared/balance.js'
 import { GameHost, ITEM_IDS } from '../../shared/host.js'
 import { applyRoundResult, claimDaily, createProfile, normalizeProfile, openCase } from '../../shared/logic.js'
-import { ARENA, generateLobby, generateMatch, ISLAND_TOP, LANE_END, LANE_PITCH, LANE_START, laneAt, LANES, laneX0, MAP_IDS, PLAZA_Z0, sameLane, SECTIONS, TRACK_Y } from '../../shared/maps.js'
-import { createBody, stepBody } from '../../shared/physics.js'
+import { ARENA, ARENA_R, COURSE_W, COURSE_X0, generateLobby, generateMatch, HUB_Z0, HUB_Z1, ISLAND_TOP, LANE_END, LANE_PITCH, LANE_START, laneAt, LANES, laneX0, MAP_IDS, PLAZA_Z0, sameLane, SECTIONS, TRACK_Y, wildsHeights } from '../../shared/maps.js'
+import { boxBlocked, createBody, stepBody } from '../../shared/physics.js'
 import { mulberry32 } from '../../shared/rng.js'
 import { B, isLucky, raycastVoxels, VoxelWorld } from '../../shared/voxel.js'
 
@@ -71,7 +71,12 @@ test('every map generates the race course: lanes, cages, lucky blocks, plaza and
   const w = g.world
   for (let i = 0; i < LANES; i += 1) {
     const x = Math.floor(g.spawns[i].x)
-    for (let z = LANE_START; z <= LANE_END + 2; z += 1) assert.ok(w.isSolid(x, ISLAND_TOP, z), `lane ${i} floor at z ${z}`)
+    // The floor runs all the way, but for gaps you can jump (two blocks at most).
+    let hole = 0
+    for (let z = LANE_START; z <= LANE_END + 2; z += 1) {
+      hole = w.isSolid(x, ISLAND_TOP, z) ? 0 : hole + 1
+      assert.ok(hole <= 2, `lane ${i}: a gap ${hole} long at z ${z}`)
+    }
     assert.equal(w.get(x, ISLAND_TOP + 1, LANE_END), B.PORTAL)
     assert.ok(!w.isSolid(x, ISLAND_TOP + 1, LANE_END), 'portals can be walked through')
     assert.equal(w.get(laneX0(i), ISLAND_TOP + 3, LANE_START + 5), B.BARRIER)
@@ -89,6 +94,45 @@ test('lobby has the sword case station and a floor to stand on', () => {
   const lobby = generateLobby()
   assert.deepEqual(lobby.stations.map((s) => s.id), ['case:sword'])
   assert.ok(lobby.world.isSolid(lobby.spawn.x, lobby.spawn.y - 1, lobby.spawn.z))
+})
+
+test('lobby: walking and jumping from the spawn never leaves the island, and the case stall is in reach', () => {
+  const lobby = generateLobby()
+  const w = lobby.world
+  // A body needs two free blocks; it can step (jump) up one block, and drops down any ledge.
+  const free = (x, y, z) => !w.isSolid(x, y, z) && !w.isSolid(x, y + 1, z)
+  const start = [Math.floor(lobby.spawn.x), Math.floor(lobby.spawn.y), Math.floor(lobby.spawn.z)]
+  const seen = new Set([start.join()])
+  const queue = [start]
+  const box = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity }
+  let fell = null
+  let inReach = false
+  const stall = lobby.stations[0]
+  while (queue.length && !fell) {
+    const [x, y, z] = queue.pop()
+    box.x0 = Math.min(box.x0, x)
+    box.x1 = Math.max(box.x1, x)
+    box.z0 = Math.min(box.z0, z)
+    box.z1 = Math.max(box.z1, z)
+    if (Math.hypot(x + 0.5 - stall.x, z + 0.5 - stall.z) <= stall.r) inReach = true
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx
+      const nz = z + dz
+      let ny = null
+      if (w.isSolid(nx, y, nz) && free(nx, y + 1, nz) && !w.isSolid(x, y + 2, z)) ny = y + 1
+      else if (free(nx, y, nz)) {
+        ny = y
+        while (ny > 0 && !w.isSolid(nx, ny - 1, nz)) ny -= 1
+        if (ny === 0) fell = [nx, y, nz]
+      }
+      if (ny === null || fell || seen.has([nx, ny, nz].join())) continue
+      seen.add([nx, ny, nz].join())
+      queue.push([nx, ny, nz])
+    }
+  }
+  assert.equal(fell, null, `walked off the island at ${fell}`)
+  assert.ok(inReach, 'the case stall can be reached')
+  assert.ok(box.x0 >= COURSE_X0 - 2 && box.x1 <= COURSE_X0 + COURSE_W + 1 && box.z0 >= HUB_Z0 && box.z1 <= HUB_Z1, `stayed in the lobby: ${JSON.stringify(box)}`)
 })
 
 test('physics: falls, lands, walks, jumps one block, sneaking stops at the edge', () => {
@@ -214,7 +258,9 @@ test('players break blocks (after digging), get drops, place blocks and open luc
   assert.equal(w.get(lucky.x, lucky.y, lucky.z), B.AIR)
   assert.ok(last(sent.get('p1'), 'loot'))
   assert.ok(me.inv.some((slot) => slot?.id === 'wool'))
-  // Place a block where the lucky block was, with the wool.
+  // Place a block where the lucky block was, with the wool (any mob it let out would be
+  // standing there, and nothing is built into a mob: shoo them).
+  host.match.mobs.length = 0
   me.sel = me.inv.findIndex((slot) => slot?.id === 'wool')
   const count = me.inv[me.sel].n
   host.message('p1', 'place', { x: lucky.x, y: lucky.y, z: lucky.z })
@@ -362,6 +408,39 @@ test('mobs: a Brute or spiders climb out of unlucky blocks, chase and hit in the
   host.stageOver()
   advance(200)
   assert.equal(m.mobs.length, 0)
+})
+
+test('mobs are their own size: never half inside a wall, never melted into one, nothing built into them', () => {
+  const { host, advance } = makeHost(8)
+  host.join('p1', 'Runner')
+  advance(ROUND.intermissionMs + ROUND.cagesMs + 300)
+  const m = host.match
+  const me = host.entOf('p1')
+  me.y = TRACK_Y + 1
+  me.z += 4
+  // An unlucky block right against the lane's wall (laneX0 is the wall; the lane starts
+  // next to it): spiders climb out where they fit.
+  const wallSide = laneX0(me.island) + 1
+  assert.ok(m.world.isSolid(wallSide - 1, TRACK_Y + 1, Math.floor(me.z) + 3), 'a wall there')
+  host.unlucky(me, 'spiders', wallSide, TRACK_Y + 1, Math.floor(me.z) + 3)
+  const spiders = m.mobs.filter((mb) => mb.kind === 'spider' && laneAt(mb.x, mb.z) === me.island)
+  assert.equal(spiders.length, 2)
+  for (const mb of spiders) assert.equal(mb.body.hw, MOBS.spider.halfW)
+  const inWall = () => spiders.filter((mb) => m.mobs.includes(mb) && boxBlocked(m.world, mb.body.x, mb.body.y, mb.body.z, mb.body.hw, mb.body.h))
+  assert.deepEqual(inWall(), [])
+  // You stand against the wall; they come for you, squeezing along it - never into it.
+  Object.assign(me, { x: wallSide + 0.35, z: me.z - 1, hp: 1000, maxHp: 1000 })
+  for (let t = 0; t < 3000; t += 50) {
+    advance(50)
+    me.hp = 1000
+    assert.deepEqual(inWall(), [], `at ${t} ms`)
+  }
+  // Side by side by now, not one on top of the other.
+  const [a, b] = spiders
+  assert.ok(Math.hypot(a.body.x - b.body.x, a.body.z - b.body.z) > MOBS.spider.halfW, 'apart')
+  // A block can't be built into one (and the cell is free again once it's gone).
+  const cell = [Math.floor(a.body.x), Math.floor(a.body.y), Math.floor(a.body.z)]
+  assert.equal(host.canPlaceAt(...cell), false)
 })
 
 test('melee hits hurt, knock back, and can eliminate', () => {
@@ -617,4 +696,86 @@ test('the bag: what doesn\'t fit the hotbar goes in the bag, and stacks move, me
   assert.equal(me.inv[1].id, 'wood_sword')
   advance(200)
   assert.equal(last(sent.get('p1'), 'me').bag[2].id, 'wool')
+})
+
+test('Wild Hills: natural ground with no step over one block, flat by the wall, the stage, the spawns and the way in', () => {
+  assert.ok(MAP_IDS.includes('wilds'), 'in the arena rotation')
+  let dipsSeen = 0
+  // Where the other arenas have cover pillars, the Wilds has trees and boulders.
+  const coverSpots = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => ({ x: ARENA.x + Math.cos((k / 8) * Math.PI * 2 + Math.PI / 8) * 15, z: ARENA.z + Math.sin((k / 8) * Math.PI * 2 + Math.PI / 8) * 15 }))
+  for (const seed of [1, 7, 42, 123456, 2147483000]) {
+    const ground = wildsHeights(seed)
+    const g = generateMatch('wilds', seed)
+    const w = g.world
+    let hills = 0
+    for (let x = ground.x0; x < ground.x0 + ground.size; x += 1) {
+      for (let z = ground.z0; z < ground.z0 + ground.size; z += 1) {
+        if (!ground.inside(x, z)) continue
+        const h = ground.at(x, z)
+        const r = Math.hypot(x + 0.5 - ARENA.x, z + 0.5 - ARENA.z)
+        assert.ok(h >= -1 && h <= 2, `seed ${seed}: height ${h} in range`)
+        if (h > 0) hills += 1
+        if (h < 0) dipsSeen += 1
+        // Walkable: never more than one block up or down to a neighbour.
+        for (const [dx, dz] of [[1, 0], [0, 1]]) {
+          if (ground.inside(x + dx, z + dz)) assert.ok(Math.abs(h - ground.at(x + dx, z + dz)) <= 1, `seed ${seed}: step at ${x},${z}`)
+        }
+        // Flat: by the ring wall (nobody climbs out), round the stage, on the way in.
+        if (r >= ARENA_R - 4 || r < 6.5) assert.equal(h, 0, `seed ${seed}: flat at r ${r.toFixed(1)}`)
+        if (z + 0.5 < ARENA.z && Math.abs(x + 0.5 - ARENA.x) < 3) assert.equal(h, 0, `seed ${seed}: the way in is flat`)
+        // The world has the ground the heights say (dips are sand a block down) - away
+        // from the trees and boulders, which stand on ground of their own.
+        if (coverSpots.some((c) => Math.hypot(x - c.x, z - c.z) < 4)) continue
+        if (h < 0) {
+          assert.equal(w.get(x, TRACK_Y, z), B.AIR, `seed ${seed}: dip at ${x},${z}`)
+          assert.equal(w.get(x, TRACK_Y - 1, z), B.SAND)
+        } else if (h > 0) {
+          assert.ok(w.isSolid(x, TRACK_Y + h, z) && !w.isSolid(x, TRACK_Y + h + 1, z), `seed ${seed}: hill top at ${x},${z}`)
+        }
+      }
+    }
+    assert.ok(hills > 150, `seed ${seed}: has hills (${hills})`)
+    // Every fighter's spot: on the floor, room to stand, and room for the glass cage round it.
+    for (const s of g.arenaSpawns) {
+      const x = Math.floor(s.x)
+      const z = Math.floor(s.z)
+      assert.ok(w.isSolid(x, TRACK_Y, z), `seed ${seed}: floor under the spawn`)
+      for (let y = TRACK_Y + 1; y <= TRACK_Y + 4; y += 1) {
+        assert.equal(w.get(x, y, z), B.AIR, `seed ${seed}: room at the spawn`)
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (y <= TRACK_Y + 3) assert.equal(w.get(x + dx, y, z + dz), B.AIR, `seed ${seed}: room for the cage`)
+      }
+    }
+    // A walk from the plaza through the gate onto the stage.
+    for (let z = PLAZA_Z0; z < ARENA.z - 4; z += 1) {
+      assert.ok(w.isSolid(ARENA.x, TRACK_Y, z) && !w.isSolid(ARENA.x, TRACK_Y + 1, z) && !w.isSolid(ARENA.x, TRACK_Y + 2, z), `seed ${seed}: the way in at z ${z}`)
+    }
+  }
+  assert.ok(dipsSeen > 0, 'some sandy dips')
+  // The same seed builds the same arena (every client rebuilds it from the seed); another seed, another one.
+  assert.deepEqual(generateMatch('wilds', 5).world.data, generateMatch('wilds', 5).world.data)
+  assert.notDeepEqual(generateMatch('wilds', 5).world.data, generateMatch('wilds', 6).world.data)
+})
+
+test('Wild Hills: a whole round with bots - they get round the hills and someone wins', () => {
+  const { host, advance, until } = makeHost(11)
+  host.pickMap = () => 'wilds'
+  host.join('p1', 'Hiker')
+  advance(ROUND.intermissionMs + ROUND.cagesMs + 300)
+  assert.equal(host.match.mapId, 'wilds')
+  // Straight to the battle: the race ends, the cages open.
+  assert.ok(until(() => host.match?.stage === 'battle', 400_000), 'reached the battle')
+  const me = host.entOf('p1')
+  const fighters = () => [...host.ents.values()].filter((e) => e.zone === 'match' && e.alive)
+  assert.ok(fighters().length >= 4, 'bots joined the battle')
+  // Bots move about the ground (not stuck at the spawn ring).
+  const start = new Map(fighters().filter((e) => e.bot).map((e) => [e.eid, { x: e.x, z: e.z }]))
+  advance(15_000)
+  const moved = [...start].filter(([eid, p]) => {
+    const e = host.ents.get(eid)
+    return e && Math.hypot(e.x - p.x, e.z - p.z) > 3
+  }).length
+  assert.ok(moved >= 2, `bots move about (${moved} moved)`)
+  // Let it play out (you stand still and fight back never: the bots settle it).
+  assert.ok(until(() => host.phase !== 'fight', 400_000), 'the round ends')
+  void me
 })

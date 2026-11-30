@@ -3,6 +3,7 @@ import { respawn, runtime } from '../game/runtime'
 import { getGame, useGame } from '../store/game'
 import { QUALITY_LEVELS, useQuality } from '../store/quality'
 import { handleChatMessage } from './chat'
+import { notePortalFullscreen } from './fullscreen'
 import { safeCall, toUnsubscribe } from './sdk'
 import { hideScreen, setScreen } from './services'
 import { getBloxityState, useBloxityStore } from './store'
@@ -99,6 +100,8 @@ const SETTINGS = {
     const portal = sdk.portal
     if (value === 'true') safeCall(portal?.requestFullscreen?.bind(portal))
     else if (value === 'false') safeCall(portal?.exitFullscreen?.bind(portal))
+    // The F key and the fullscreen button (fullscreen.js) know where it stands now.
+    if (value === 'true' || value === 'false') notePortalFullscreen(value === 'true')
   },
 }
 

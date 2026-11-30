@@ -2,13 +2,13 @@
  * Where each block tile sits in the terrain atlas (atlas.js paints it). Kept free of
  * three.js and the DOM so the mesh worker can use it too.
  *
- * 16x16 tiles in 20x20 cells (a 2-pixel gutter copying each tile's edge), 8 to a row.
+ * 16x16 tiles in 20x20 cells (a 2-pixel gutter copying each tile's edge), 9 to a row.
  */
 
 export const T = 16
 export const PAD = 2
 export const CELL = T + PAD * 2
-export const GRID = 8
+export const GRID = 9
 export const SIZE = CELL * GRID
 
 /** Tile order in the atlas; atlas.js has a painter for each. */
@@ -21,6 +21,11 @@ export const TILE_ORDER = [
   'lane_red', 'lane_orange', 'lane_yellow', 'lane_green', 'lane_cyan', 'lane_blue', 'lane_purple', 'lane_pink',
   'rail_red', 'rail_orange', 'rail_yellow', 'rail_green', 'rail_cyan', 'rail_blue', 'rail_purple', 'rail_pink',
   'checker', 'portal',
+  // The race course's moving blocks (new tiles go last: the others keep their look).
+  'pad_top', 'speed_top', 'gel',
+  // The lobby village.
+  'blossom', 'mushroom', 'roof_red', 'roof_teal', 'plaster', 'flower_pink', 'flower_blue', 'flower_white',
+  'hay_top', 'hay_side', 'pumpkin_top', 'pumpkin_side',
 ]
 if (TILE_ORDER.length > GRID * GRID) throw new Error('atlas: more tiles than cells')
 const tileIndex = new Map(TILE_ORDER.map((name, i) => [name, i]))

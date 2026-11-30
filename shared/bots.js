@@ -1,4 +1,4 @@
-import { ATTACK_COOLDOWN_MS, BOT_LEVELS, breakSeconds, ITEMS, PROJECTILES, zoneRadius } from './balance.js'
+import { ATTACK_COOLDOWN_MS, BOT_LEVELS, breakSeconds, ITEMS, PROJECTILES, zoneRadiusAt } from './balance.js'
 import { ARENA, ARENA_R, LANE_END, laneAt, laneMidX, PLAZA_Z1, sameLane } from './maps.js'
 import { stepBody } from './physics.js'
 import { BLOCKS, isLucky, raycastVoxels, isSolidBlock } from './voxel.js'
@@ -223,7 +223,7 @@ function decide(host, ent, now) {
 
   // The closing zone: get back inside it before anything else.
   if (battle && now >= m.zoneStart) {
-    const r = zoneRadius(now - m.zoneStart, m.mode)
+    const r = zoneRadiusAt(m, now)
     if (Math.hypot(b.x - ARENA.x, b.z - ARENA.z) > r - 2.5) {
       brain.goal = 'bridge'
       brain.target = { x: ARENA.x, z: ARENA.z }
