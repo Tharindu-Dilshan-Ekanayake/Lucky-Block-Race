@@ -76,10 +76,12 @@ test('every map generates the race course: lanes, cages, lucky blocks, plaza and
     assert.ok(!w.isSolid(x, ISLAND_TOP + 1, LANE_END), 'portals can be walked through')
     assert.equal(w.get(laneX0(i), ISLAND_TOP + 3, LANE_START + 5), B.BARRIER)
   }
-  for (let z = PLAZA_Z0; z < ARENA.z; z += 1) {
+  for (let z = PLAZA_Z0; z < ARENA.z - 4; z += 1) {
     assert.ok(w.isSolid(ARENA.x, ISLAND_TOP, z), `floor to the arena at z ${z}`)
     assert.ok(!w.isSolid(ARENA.x, ISLAND_TOP + 1, z) && !w.isSolid(ARENA.x, ISLAND_TOP + 2, z), `the gate is open at z ${z}`)
   }
+  // The stage in the middle is one step up, with room to stand on it.
+  assert.ok(w.isSolid(ARENA.x, ISLAND_TOP + 1, ARENA.z) && !w.isSolid(ARENA.x, ISLAND_TOP + 2, ARENA.z) && !w.isSolid(ARENA.x, ISLAND_TOP + 3, ARENA.z))
   for (const s of g.arenaSpawns) assert.ok(w.isSolid(s.x, ISLAND_TOP, s.z) && !w.isSolid(s.x, s.y, s.z), 'arena spawn on the floor')
 })
 

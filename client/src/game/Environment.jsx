@@ -113,42 +113,49 @@ function glowTexture() {
   return tex
 }
 
-/** A unit box shaded like a cloud: bright top, soft grey-blue underside. */
-function cloudGeometry() {
+/** A unit box with each face shaded (bright top, darker sides, darkest underside). */
+function shadedBox(top, side1, side2, bottom) {
   const geo = new BoxGeometry(1, 1, 1)
-  const shade = [
-    [0.93, 0.95, 1],
-    [0.93, 0.95, 1],
-    [1, 1, 1],
-    [0.78, 0.83, 0.93],
-    [0.95, 0.96, 1],
-    [0.9, 0.92, 0.99],
-  ]
+  // BoxGeometry face order: +x, -x, +y, -y, +z, -z.
+  const shade = [side1, side1, top, bottom, side2, side2]
   const colors = []
-  for (let f = 0; f < 6; f += 1) for (let v = 0; v < 4; v += 1) colors.push(...shade[f])
+  for (let f = 0; f < 6; f += 1) for (let v = 0; v < 4; v += 1) colors.push(shade[f], shade[f], shade[f])
   geo.setAttribute('color', new Float32BufferAttribute(colors, 3))
   return geo
 }
 
-const MAX_CLOUDS = 48
+/** Each cloud is a few boxes: a flat core and two lumps on top, so it reads as puffy. */
+const PUFFS = [
+  // [dx, dy, dz, sx, sy, sz] as fractions of the cloud's size
+  [0, 0, 0, 1, 0.5, 1],
+  [-0.18, 0.42, 0.05, 0.5, 0.55, 0.6],
+  [0.22, 0.32, -0.08, 0.42, 0.45, 0.55],
+]
+const MAX_CLOUDS = 30
+const _cloud = new Object3D()
 
 export function Sky() {
   const zone = useGame((s) => s.zone)
   const map = useGame((s) => s.phase.map)
-  const clouds = useQuality((s) => s.settings.cloudCount)
+  const cloudCount = useQuality((s) => s.settings.cloudCount)
+  const viewDistance = useQuality((s) => s.settings.viewDistance)
   const scene = useThree((s) => s.scene)
-  const { dome, sun, cloudMesh, group } = useMemo(() => {
+  const { dome, sun, cloudMesh, clouds, group } = useMemo(() => {
     const g = new Group()
     const d = new Mesh(skyDome(), new MeshBasicMaterial({ vertexColors: true, side: BackSide, fog: false, depthWrite: false }))
     d.renderOrder = -10
+    d.frustumCulled = false
     const sn = new Sprite(new SpriteMaterial({ map: glowTexture(), blending: AdditiveBlending, depthWrite: false, fog: false, transparent: true }))
     sn.renderOrder = -9
-    sn.scale.set(150, 150, 1)
-    const c = new InstancedMesh(cloudGeometry(), new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.86, depthWrite: false, fog: false }), MAX_CLOUDS)
+    sn.frustumCulled = false
+    // Fogged: far clouds fade into the horizon, so wrapping round the camera never pops.
+    const c = new InstancedMesh(shadedBox(1, 0.93, 0.9, 0.8), new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92, depthWrite: false }), MAX_CLOUDS * PUFFS.length)
     c.frustumCulled = false
     c.renderOrder = -8
     g.add(d, sn, c)
-    return { dome: d, sun: sn, cloudMesh: c, group: g }
+    const rng = mulberry32(7)
+    const list = Array.from({ length: MAX_CLOUDS }, () => ({ u: rng(), v: rng(), y: 64 + rng() * 18, w: 12 + rng() * 18, h: 3 + rng() * 2.5, d: 9 + rng() * 12 }))
+    return { dome: d, sun: sn, cloudMesh: c, clouds: list, group: g }
   }, [])
 
   // Colours per map; the fog takes the horizon colour so far islands melt into the sky.
@@ -159,32 +166,37 @@ export function Sky() {
     scene.background = new Color(colors[2])
   }, [zone, map, dome, scene])
 
-  // Two layers: big flat clouds overhead, and low banks out past the islands.
   useEffect(() => {
-    const rng = mulberry32(7)
-    const o = new Object3D()
-    for (let i = 0; i < MAX_CLOUDS; i += 1) {
-      const a = rng() * Math.PI * 2
-      if (i % 3 === 2) {
-        const r = 120 + rng() * 90
-        o.position.set(56 + Math.cos(a) * r, 40 + rng() * 14, 56 + Math.sin(a) * r)
-        o.scale.set(16 + rng() * 26, 4 + rng() * 4, 12 + rng() * 18)
-      } else {
-        const r = 30 + rng() * 170
-        o.position.set(56 + Math.cos(a) * r, 72 + rng() * 14, 56 + Math.sin(a) * r)
-        o.scale.set(10 + rng() * 22, 2.4 + rng() * 1.2, 8 + rng() * 14)
-      }
-      o.updateMatrix()
-      cloudMesh.setMatrixAt(i, o.matrix)
-    }
-    cloudMesh.count = Math.min(MAX_CLOUDS, clouds)
-    cloudMesh.instanceMatrix.needsUpdate = true
-  }, [cloudMesh, clouds])
+    cloudMesh.count = Math.min(MAX_CLOUDS, cloudCount) * PUFFS.length
+  }, [cloudMesh, cloudCount])
 
-  useFrame(({ camera }, dt) => {
-    dome.position.copy(camera.position)
-    sun.position.set(camera.position.x + SUN_DIR[0] * 360, camera.position.y + SUN_DIR[1] * 360, camera.position.z + SUN_DIR[2] * 360)
-    cloudMesh.position.x = ((cloudMesh.position.x + dt * 0.8 + 120) % 240) - 120
+  useFrame(({ camera }) => {
+    const p = camera.position
+    // The dome and the sun sit just inside the view distance (anything further is clipped).
+    const r = camera.far * 0.9
+    dome.position.copy(p)
+    dome.scale.setScalar(r / 400)
+    sun.position.set(p.x + SUN_DIR[0] * r * 0.97, p.y + SUN_DIR[1] * r * 0.97, p.z + SUN_DIR[2] * r * 0.97)
+    sun.scale.setScalar(r * 0.42)
+    // Clouds: a field that repeats round the camera, drifting slowly east.
+    const span = viewDistance * 1.6
+    const drift = (performance.now() / 1000) * 0.9
+    const n = Math.min(MAX_CLOUDS, cloudCount)
+    let k = 0
+    for (let i = 0; i < n; i += 1) {
+      const c = clouds[i]
+      const x = p.x + ((((c.u * span + drift - p.x) % span) + span * 1.5) % span) - span / 2
+      const z = p.z + ((((c.v * span - p.z) % span) + span * 1.5) % span) - span / 2
+      for (let j = 0; j < PUFFS.length; j += 1) {
+        const f = PUFFS[j]
+        _cloud.position.set(x + f[0] * c.w, c.y + f[1] * c.h * 2, z + f[2] * c.d)
+        _cloud.scale.set(c.w * f[3], c.h * f[4] * 2, c.d * f[5])
+        _cloud.updateMatrix()
+        cloudMesh.setMatrixAt(k, _cloud.matrix)
+        k += 1
+      }
+    }
+    cloudMesh.instanceMatrix.needsUpdate = true
   })
 
   useEffect(
@@ -200,6 +212,109 @@ export function Sky() {
   )
 
   return <primitive object={group} />
+}
+
+/**
+ * Island colours per world: grass top, dirt, rock underneath, tree leaves, trunk.
+ * Our own palette (picked to sit with each sky), not anyone's textures.
+ */
+const ISLAND_PALETTES = {
+  green: ['#62c23c', '#8a5a30', '#7b7b86', '#3f9e30', '#6b4a2a'],
+  frost: ['#f3f8ff', '#a2b0c2', '#7f8a9a', '#e3eeff', '#5a4632'],
+  candy: ['#ffb8de', '#d07fab', '#a96b9b', '#ff7ac8', '#f7eef5'],
+  sand: ['#ead59c', '#c9a866', '#a88a5a', '#5aa83a', '#7a5a32'],
+  ember: ['#4a3838', '#3a2828', '#2a2026', '#ff7a2a', '#2a1a1a'],
+  autumn: ['#a2c23c', '#8a5a30', '#7b7b86', '#e2782a', '#6b4a2a'],
+  marble: ['#f6f3ec', '#ddd6c8', '#bab3a7', '#6fbf5a', '#7a5a32'],
+  mushroom: ['#7fc25a', '#8a5a30', '#7b7b86', '#d8403a', '#efe7dc'],
+  brick: ['#6fc24a', '#9a5a4a', '#7b6a66', '#3f9e30', '#6b4a2a'],
+}
+const PALETTE_FOR = { frost: 'frost', candy: 'candy', desert: 'sand', tropical: 'sand', ember: 'ember', autumn: 'autumn', marble: 'marble', mushroom: 'mushroom', bricktown: 'brick' }
+
+/** Islands per preset (each is up to 8 boxes; all of them one draw call). */
+const ISLANDS = { LOW: 12, MEDIUM: 20, HIGH: 28 }
+const MAX_ISLANDS = 28
+const BOXES_PER_ISLAND = 8
+const _isle = new Object3D()
+const _isleColor = new Color()
+
+/**
+ * Floating islands out round the course: grassy tops, earth and rock tapering away
+ * underneath, a tree or two - in the round's colours. Built once (they never move); one
+ * instanced mesh, fogged so they fade into the sky with distance.
+ */
+export function Backdrop() {
+  const zone = useGame((s) => s.zone)
+  const map = useGame((s) => s.phase.map)
+  const level = useQuality((s) => s.level)
+  const { mesh, parts } = useMemo(() => {
+    const m = new InstancedMesh(shadedBox(1, 0.8, 0.68, 0.5), new MeshBasicMaterial({ vertexColors: true }), MAX_ISLANDS * BOXES_PER_ISLAND)
+    // Each box: [x, y, z, sx, sy, sz, colour slot] (0 grass, 1 dirt, 2 rock, 3 leaves, 4 trunk).
+    const list = []
+    const rng = mulberry32(4242)
+    const cx = MATCH_SIZE.x / 2
+    for (let i = 0; i < MAX_ISLANDS; i += 1) {
+      // Down both sides of the course, a few past each end; some below the track, some above.
+      const side = i % 2 ? 1 : -1
+      const end = i % 7 === 3
+      // Close enough to show on LOW too (its fog ends ~120 blocks out).
+      const x = end ? cx + (rng() - 0.5) * 100 : cx + side * (50 + rng() * 34)
+      const z = end ? (i % 2 ? -36 - rng() * 30 : MATCH_SIZE.z + 26 + rng() * 30) : -20 + rng() * (MATCH_SIZE.z + 40)
+      const y = 12 + rng() * 34
+      const w = 8 + rng() * 10
+      const d = w * (0.7 + rng() * 0.5)
+      const box = (bx, by, bz, sx, sy, sz, slot) => list.push([bx, by, bz, sx, sy, sz, slot])
+      box(x, y, z, w, 1, d, 0)
+      box(x, y - 1.5, z, w * 0.92, 2, d * 0.92, 1)
+      box(x, y - 4, z, w * 0.7, 3, d * 0.7, 2)
+      box(x, y - 7, z, w * 0.42, 3, d * 0.42, 2)
+      box(x, y - 9.5, z, w * 0.18, 2, d * 0.18, 2)
+      // A tree: a trunk and a leafy block (a second, smaller one on bigger islands).
+      const tx = x + (rng() - 0.5) * w * 0.4
+      const tz = z + (rng() - 0.5) * d * 0.4
+      const th = 2.5 + rng() * 2
+      box(tx, y + 0.5 + th / 2, tz, 0.8, th, 0.8, 4)
+      const leaf = 2.6 + rng() * 1.4
+      box(tx, y + 0.5 + th + leaf / 2 - 0.4, tz, leaf, leaf, leaf, 3)
+      if (w > 11) box(x - (tx - x) * 1.2, y + 1.6, z - (tz - z) * 1.2, 2.2, 2.2, 2.2, 3)
+      else box(x, y + 0.6, z + d * 0.3, 1, 0.4, 1, 0)
+    }
+    m.frustumCulled = true
+    return { mesh: m, parts: list }
+  }, [])
+
+  // Place every box once (and when the preset changes how many islands show).
+  useEffect(() => {
+    const n = (ISLANDS[level] || ISLANDS.LOW) * BOXES_PER_ISLAND
+    for (let i = 0; i < n && i < parts.length; i += 1) {
+      const [x, y, z, sx, sy, sz] = parts[i]
+      _isle.position.set(x, y, z)
+      _isle.scale.set(sx, sy, sz)
+      _isle.updateMatrix()
+      mesh.setMatrixAt(i, _isle.matrix)
+    }
+    mesh.count = Math.min(n, parts.length)
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.computeBoundingSphere()
+  }, [mesh, parts, level])
+
+  // The round's colours.
+  useEffect(() => {
+    const palette = ISLAND_PALETTES[(zone === 'lobby' ? null : PALETTE_FOR[map]) || 'green']
+    for (let i = 0; i < parts.length; i += 1) mesh.setColorAt(i, _isleColor.set(palette[parts[i][6]]))
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+  }, [mesh, parts, zone, map])
+
+  useEffect(
+    () => () => {
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+      mesh.dispose()
+    },
+    [mesh],
+  )
+
+  return <primitive object={mesh} />
 }
 
 /**

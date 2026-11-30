@@ -10,7 +10,7 @@ import { RENDER_SCALES, useQuality } from '../store/quality'
 import ErrorBoundary from '../ui/ErrorBoundary'
 import { warmItemModels } from './art/items'
 import Characters from './Characters'
-import { BlockOutline, Liquid, Motes, Sky, ZoneWall } from './Environment'
+import { Backdrop, BlockOutline, Liquid, Motes, Sky, ZoneWall } from './Environment'
 import Mobs from './Mobs'
 import Player from './Player'
 import PerfGuard from './PerfGuard'
@@ -177,6 +177,7 @@ export function GameScene({ onReady }) {
         <hemisphereLight args={['#eaf4ff', '#9a8466', 2.2]} />
         <directionalLight position={[42, 60, -82]} intensity={1.9} color="#fff1d6" />
         <Sky />
+        <Backdrop />
         <Terrain />
         <Liquid />
         <ZoneWall />

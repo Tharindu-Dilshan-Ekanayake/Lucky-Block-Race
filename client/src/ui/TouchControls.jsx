@@ -9,14 +9,32 @@ import GameIcon from './GameIcon'
 import { isTouchDevice } from './device'
 
 /**
- * Phone and tablet controls: a floating stick on the left (its resting spot is shown),
+ * Phone and tablet controls (on when the device is one, or once the screen is touched;
+ * off again as soon as a real mouse or the keyboard is used, so a touch-screen laptop
+ * plays with its mouse): a floating stick on the left (its resting spot is shown),
  * drag anywhere on the right to look, and round buttons with pixel icons on the right -
  * jump, hit / break (hold), the use button that changes with what you hold (place, eat,
  * drink, throw, shoot), sneak (a toggle) and the camera. Auto-jump is on with touch.
+ *
+ * The hit and use buttons aim too: keep your thumb down and slide it to turn while you
+ * keep hitting (or placing), so you never have to let go to face someone. Each button
+ * tracks its own finger, so one thumb can look while the other hits and turns.
  */
 
 const LOOK_SPEED = 0.0055
 const STICK = 64
+
+/** Fingers on the aiming buttons (hit, use): button key -> { id, x, y } or null. */
+const aimFingers = {}
+
+/** Turns the view by a finger's movement since last time (`t` a Touch, `p` its tracker). */
+function turn(t, p) {
+  const sens = useGame.getState().settings.sensitivity
+  runtime.input.lookX += (t.clientX - p.x) * LOOK_SPEED * sens
+  runtime.input.lookY += (t.clientY - p.y) * LOOK_SPEED * sens
+  p.x = t.clientX
+  p.y = t.clientY
+}
 
 
 /** What the use button does with the item in hand. */
@@ -50,26 +68,52 @@ export default function TouchControls() {
   const look = useRef({ id: null, x: 0, y: 0 })
   const [knob, setKnob] = useState(null)
 
+  // A finger on the screen: touch controls. A real mouse moving or clicking, or a key:
+  // back to the mouse and keyboard (pointer events say which made them; a phone's taps
+  // never come as 'mouse').
   useEffect(() => {
-    const onTouch = () => {
-      runtime.input.touch = true
-      setEnabled(true)
+    const onPointer = (e) => {
+      if (e.pointerType === 'touch') {
+        runtime.input.touch = true
+        setEnabled(true)
+      } else if (e.pointerType === 'mouse' && (e.type === 'pointerdown' || Math.abs(e.movementX) + Math.abs(e.movementY) > 2)) {
+        setEnabled(false)
+      }
     }
-    window.addEventListener('touchstart', onTouch, { once: true, passive: true })
-    return () => window.removeEventListener('touchstart', onTouch)
+    const onKey = (e) => {
+      // Typing in a text box (a phone's own keyboard, chat) isn't a sign of a real keyboard.
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      if (!e.repeat && !e.ctrlKey && !e.metaKey) setEnabled(false)
+    }
+    window.addEventListener('pointerdown', onPointer, { passive: true })
+    window.addEventListener('pointermove', onPointer, { passive: true })
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onPointer)
+      window.removeEventListener('pointermove', onPointer)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [])
 
-  // Touch layout on: the store knows (the mouse hint hides) and so does CSS (compact HUD).
+  // The layout follows: the store knows (the mouse hint shows or hides) and so does CSS
+  // (compact HUD). Turning touch off lets go of anything a finger was holding.
   useEffect(() => {
-    if (!enabled) return
-    runtime.input.touch = true
-    getGame().setTouchUI(true)
-    document.body.classList.add('touch-ui')
+    runtime.input.touch = enabled
+    getGame().setTouchUI(enabled)
+    document.body.classList.toggle('touch-ui', enabled)
+    if (!enabled) {
+      const input = runtime.input
+      input.joyX = 0
+      input.joyY = 0
+      input.sneakToggle = false
+      for (const key of ['attack', 'use', 'jump']) input[key] = false
+      for (const key in aimFingers) aimFingers[key] = null
+    }
   }, [enabled])
 
   useEffect(() => {
-    runtime.input.sneakToggle = sneak
-  }, [sneak])
+    if (enabled) runtime.input.sneakToggle = sneak
+  }, [sneak, enabled])
 
   if (!enabled || panel) return null
 
@@ -104,6 +148,12 @@ export default function TouchControls() {
         runtime.input.lookY += (t.clientY - look.current.y) * LOOK_SPEED * sens
         look.current.x = t.clientX
         look.current.y = t.clientY
+      } else {
+        // A thumb held on the hit or use button and slid: aim with it.
+        for (const key in aimFingers) {
+          const p = aimFingers[key]
+          if (p && p.id === t.identifier) turn(t, p)
+        }
       }
     }
   }
@@ -117,22 +167,37 @@ export default function TouchControls() {
       } else if (t.identifier === look.current.id) {
         look.current.id = null
       }
+      // An aiming finger whose button went away under it (the item changed): let go.
+      for (const key in aimFingers) {
+        if (aimFingers[key]?.id === t.identifier) {
+          aimFingers[key] = null
+          runtime.input[key] = false
+          setHeld((h) => ({ ...h, [key]: false }))
+        }
+      }
     }
   }
 
-  /** A hold button writing `key` into the input while pressed. */
-  const hold = (key) => ({
+  /**
+   * A hold button writing `key` into the input while pressed. With `aims`, the finger on
+   * it also turns the view as it slides (its moves bubble up to the root's handler).
+   */
+  const hold = (key, aims = false) => ({
     onTouchStart: (e) => {
       e.stopPropagation()
+      const t = e.changedTouches[0]
+      if (aims && t) aimFingers[key] = { id: t.identifier, x: t.clientX, y: t.clientY }
       runtime.input[key] = true
       setHeld((h) => ({ ...h, [key]: true }))
     },
     onTouchEnd: (e) => {
       e.stopPropagation()
+      aimFingers[key] = null
       runtime.input[key] = false
       setHeld((h) => ({ ...h, [key]: false }))
     },
     onTouchCancel: () => {
+      aimFingers[key] = null
       runtime.input[key] = false
       setHeld((h) => ({ ...h, [key]: false }))
     },
@@ -175,12 +240,12 @@ export default function TouchControls() {
         </button>
         {zone === 'match' && (
           <>
-            <button type="button" className={`tbtn absolute ${held.attack ? 'held' : ''}`} style={{ ...face(96, '216,68,58'), right: u(118), bottom: u(4) }} {...hold('attack')}>
+            <button type="button" className={`tbtn absolute ${held.attack ? 'held' : ''}`} style={{ ...face(96, '216,68,58'), right: u(118), bottom: u(4) }} {...hold('attack', true)}>
               <GameIcon name={attackIcon} size={36} />
               {label(item?.kind === 'sword' ? 'HIT' : 'BREAK')}
             </button>
             {use && (
-              <button type="button" className={`tbtn absolute ${held.use ? 'held' : ''}`} style={{ ...face(88, use.color), right: u(128), bottom: u(114) }} {...hold('use')}>
+              <button type="button" className={`tbtn absolute ${held.use ? 'held' : ''}`} style={{ ...face(88, use.color), right: u(128), bottom: u(114) }} {...hold('use', true)}>
                 <GameIcon name={use.icon} size={32} />
                 {label(use.label, 12)}
               </button>
@@ -211,7 +276,7 @@ export default function TouchControls() {
           </>
         )}
         {zone === 'lobby' && (
-          <button type="button" className={`tbtn absolute ${held.attack ? 'held' : ''}`} style={{ ...face(80, '216,68,58'), right: u(118), bottom: u(8) }} {...hold('attack')}>
+          <button type="button" className={`tbtn absolute ${held.attack ? 'held' : ''}`} style={{ ...face(80, '216,68,58'), right: u(118), bottom: u(8) }} {...hold('attack', true)}>
             <GameIcon name="sword" size={30} />
             {label('SWING', 12)}
           </button>

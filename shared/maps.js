@@ -321,18 +321,21 @@ function sectionPlan(rng, s, mode) {
 }
 
 /**
- * The plaza between the finish portals and the arena gate: upgrade pedestals and the
- * shop stall in the corners by the arena, so the way from every portal to the gate
- * stays clear.
+ * The plaza between the finish portals and the arena gate: quartz with a gold edge and a
+ * low rail, a garden bed with a little tree on either side, lamp posts along the rail and
+ * an arch over the way into the arena. The middle stays clear from every portal to the gate.
  */
 function buildPlaza(world) {
   const y = TRACK_Y
   const x0 = COURSE_X0 - 2
   const x1 = COURSE_X0 + COURSE_W + 1
+  const rng = mulberry32(99)
   for (let x = x0; x <= x1; x += 1) {
     for (let z = PLAZA_Z0; z <= PLAZA_Z1; z += 1) {
       const edge = x === x0 || x === x1 || z === PLAZA_Z1
-      world.set(x, y, z, edge ? B.GOLD : B.QUARTZ)
+      // A gold path from the portals to the gate.
+      const path = Math.abs(x + 0.5 - ARENA.x) < 3 && z > PLAZA_Z0 + 1
+      world.set(x, y, z, edge || path ? B.GOLD : B.QUARTZ)
       world.set(x, y - 1, z, B.QUARTZ)
     }
   }
@@ -343,42 +346,49 @@ function buildPlaza(world) {
   }
   for (let x = x0; x <= x1; x += 1) if (Math.abs(x + 0.5 - ARENA.x) > 4) world.set(x, y + 1, PLAZA_Z1, B.QUARTZ)
 
-  // Upgrade pedestals: stone brick plinths with log corner posts and a gold top.
-  const pedestals = []
+  // Garden beds in the corners by the arena: grass, flowers and a little tree each.
   for (const side of [-1, 1]) {
-    for (let k = 0; k < 3; k += 1) {
-      const px = Math.round(ARENA.x + side * (17 + k * 5))
-      const pz = PLAZA_Z1 - 4 - (k === 1 ? 4 : 0)
-      fillBox(world, px - 1, y + 1, pz - 1, px + 1, y + 2, pz + 1, B.STONE_BRICKS)
-      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) fillBox(world, px + dx, y + 1, pz + dz, px + dx, y + 2, pz + dz, B.LOG)
-      world.set(px, y + 3, pz, B.GOLD)
-      pedestals.push({ x: px + 0.5, y: y + 4, z: pz + 0.5 })
+    const gx = Math.round(ARENA.x + side * 22)
+    const gz = PLAZA_Z1 - 7
+    for (let dx = -4; dx <= 4; dx += 1) {
+      for (let dz = -4; dz <= 4; dz += 1) {
+        if (Math.abs(dx) + Math.abs(dz) > 6) continue
+        const rim = Math.abs(dx) + Math.abs(dz) === 6 || Math.abs(dx) === 4 || Math.abs(dz) === 4
+        world.set(gx + dx, y, gz + dz, rim ? B.STONE_BRICKS : B.GRASS)
+        if (!rim && (dx || dz) && rng() < 0.45) world.set(gx + dx, y + 1, gz + dz, [B.FLOWER_RED, B.FLOWER_YELLOW, B.TALL_GRASS, B.TALL_GRASS][Math.floor(rng() * 4)])
+      }
+    }
+    tree(world, MAPS.meadow, gx, y + 1, gz, rng)
+  }
+  // Lamp posts along both rails.
+  for (let z = PLAZA_Z0 + 3; z <= PLAZA_Z1 - 3; z += 6) {
+    for (const x of [x0 + 1, x1 - 1]) {
+      fillBox(world, x, y + 1, z, x, y + 2, z, B.LOG)
+      world.set(x, y + 3, z, B.LAMP)
     }
   }
-
-  // The diamond shop: a counter under a striped ice-blue awning, left of the gate.
-  const sx = Math.round(ARENA.x - 11)
-  const sz = PLAZA_Z1 - 3
-  fillBox(world, sx - 2, y + 1, sz, sx + 2, y + 1, sz, B.PLANKS)
-  for (const dx of [-2, 2]) for (const dz of [-1, 1]) fillBox(world, sx + dx, y + 1, sz + dz, sx + dx, y + 3, sz + dz, B.LOG)
-  for (let dx = -2; dx <= 2; dx += 1) for (let dz = -1; dz <= 1; dz += 1) world.set(sx + dx, y + 4, sz + dz, (dx + 2) % 2 ? B.WOOL_WHITE : B.ICE)
-  world.set(sx, y + 2, sz, B.ORE)
-
-  // Cosmetic displays: dark plinths with a lamp on top, right of the gate.
-  for (let k = 0; k < 3; k += 1) {
-    const px = Math.round(ARENA.x + 7 + k * 2)
-    world.set(px, y + 1, PLAZA_Z1 - 2, B.DARKSTONE)
-    world.set(px, y + 2, PLAZA_Z1 - 2, B.LAMP)
+  // The arch over the gate: quartz posts, a gold-trimmed lintel, lamps on top.
+  const ax = Math.floor(ARENA.x)
+  const az = PLAZA_Z1 - 1
+  for (const x of [ax - 4, ax + 3]) fillBox(world, x, y + 1, az, x, y + 6, az, B.QUARTZ)
+  for (let x = ax - 4; x <= ax + 3; x += 1) {
+    world.set(x, y + 7, az, x === ax - 4 || x === ax + 3 ? B.QUARTZ : B.GOLD)
+    world.set(x, y + 8, az, (x - ax) % 2 ? B.QUARTZ : B.AIR)
   }
-
-  return { pedestals, shop: { x: sx + 0.5, y: y + 1, z: sz + 0.5 } }
+  world.set(ax - 4, y + 9, az, B.LAMP)
+  world.set(ax + 3, y + 9, az, B.LAMP)
 }
 
 /**
  * The colosseum, in the round's theme (the desert one is sandstone on sand): a floor
  * with a ring set in it and cover pillars, a ring wall too high to jump, tiered seats
- * and a tall outer wall with windows and crenellations. Its gate faces the plaza.
+ * and a tall outer wall with windows and crenellations. The floor has rings and eight
+ * spokes set into it and a low stage in the middle (the last fight ends up there); the
+ * seats step up in two colours, lamps stand on the ring wall and banners hang inside the
+ * outer wall. Its gate faces the plaza.
  */
+const BANNERS = [B.WOOL_RED, B.WOOL_BLUE, B.WOOL_YELLOW, B.WOOL_WHITE]
+
 function buildArena(world, theme) {
   const y = TRACK_Y
   const { x: cx, z: cz } = ARENA
@@ -389,19 +399,32 @@ function buildArena(world, theme) {
       if (r >= ARENA_OUTER) continue
       world.set(x, y - 1, z, B.SANDSTONE)
       world.set(x, y - 2, z, B.SANDSTONE)
+      const angle = Math.atan2(z + 0.5 - cz, x + 0.5 - cx)
       if (r < R) {
-        // The floor, with a ring round the middle.
-        world.set(x, y, z, r >= 9 && r < 10 ? theme.inlay : theme.floor)
+        // The floor: rings round the middle and by the wall, spokes between them.
+        const ring = (r >= 9 && r < 10) || (r >= R - 2 && r < R - 1)
+        const spoke = r > 10 && r < R - 2 && Math.abs(Math.sin(angle * 4)) * r < 0.55
+        world.set(x, y, z, ring || spoke ? theme.inlay : theme.floor)
+        // The stage in the middle: a step up, its rim inlaid, the trim at its heart.
+        if (r < 4) world.set(x, y + 1, z, r < 1.2 ? theme.trim : r >= 3 ? theme.inlay : theme.floor)
         continue
       }
       world.set(x, y, z, B.SANDSTONE)
       const outer = r >= ARENA_OUTER - 2
       // The ring wall (too high to jump), seats stepping up outward, the outer wall.
-      const top = r < R + 1 ? y + 3 : outer ? y + 12 : y + 4 + Math.floor(r - R - 1)
-      const id = r < R + 1 ? theme.wall : outer ? theme.outer : theme.seats
+      const row = Math.floor(r - R - 1)
+      const top = r < R + 1 ? y + 3 : outer ? y + 12 : y + 4 + row
+      const id = r < R + 1 ? theme.wall : outer ? theme.outer : row % 2 ? theme.wall : theme.seats
       for (let yy = y + 1; yy <= top; yy += 1) world.set(x, yy, z, id)
+      const seg = Math.floor(((angle + Math.PI) / (Math.PI * 2)) * 48)
+      // Lamps along the top of the ring wall.
+      if (r < R + 1 && seg % 4 === 2 && r >= R + 0.3) world.set(x, top + 1, z, B.LAMP)
+      // Banners hanging inside the outer wall, between the windows, in four colours.
+      if (r >= ARENA_OUTER - 3 && r < ARENA_OUTER - 2.2 && seg % 6 === 4) {
+        const banner = BANNERS[Math.floor(seg / 6) % BANNERS.length]
+        for (let yy = y + 9; yy <= y + 11; yy += 1) world.set(x, yy, z, banner)
+      }
       if (outer) {
-        const seg = Math.floor(((Math.atan2(z + 0.5 - cz, x + 0.5 - cx) + Math.PI) / (Math.PI * 2)) * 48)
         // Windows high in the outer wall, crenellations on top (every fourth one gold),
         // a stone brick band round the foot of the outside.
         if (seg % 3 === 0) for (let yy = y + 8; yy <= y + 10; yy += 1) world.set(x, yy, z, B.AIR)
@@ -612,6 +635,33 @@ function buildHub(world) {
   }
   stall(cx + 14, HUB_Z0 + 11, 'case:sword', B.WOOL_BLUE, B.WOOL_BLUE)
 
+  // Across the runway from it, a round garden: a tree in a ring of flowers and a hedge,
+  // with a lamp either side.
+  {
+    const gx = cx - 15
+    const gz = HUB_Z0 + 11
+    for (let dx = -4; dx <= 4; dx += 1) {
+      for (let dz = -4; dz <= 4; dz += 1) {
+        const d = Math.hypot(dx, dz)
+        if (d > 4.3) continue
+        set(gx + dx, y, gz + dz, d > 3.4 ? B.QUARTZ : B.GRASS)
+        if (d > 3.4) continue
+        if (d > 2.5) set(gx + dx, y + 1, gz + dz, B.LEAVES)
+        else if (d > 1.2) set(gx + dx, y + 1, gz + dz, [B.FLOWER_RED, B.FLOWER_YELLOW, B.FLOWER_RED, B.TALL_GRASS][(dx * 3 + dz * 5 + 16) % 4])
+      }
+    }
+    // A way in from the runway side.
+    for (let dz = -1; dz <= 0; dz += 1) for (let dx = 2; dx <= 4; dx += 1) {
+      set(gx + dx, y, gz + dz, B.PATH)
+      set(gx + dx, y + 1, gz + dz, B.AIR)
+    }
+    tree(world, MAPS.meadow, gx, y + 1, gz, rng)
+    for (const dz of [-5, 5]) {
+      fill(gx, y + 1, gz + dz, gx, y + 2, gz + dz, B.LOG)
+      set(gx, y + 3, gz + dz, B.LAMP)
+    }
+  }
+
   // The leaderboard on the west side, facing the runway.
   const bx = X0 + 1
   for (let z = HUB_Z0 + 16; z <= HUB_Z0 + 28; z += 1) {
@@ -673,8 +723,7 @@ function buildHub(world) {
  * Builds a round's world: the lobby in front, then the race course (the map picks the
  * sky and the arena's theme).
  * @returns {{ world: VoxelWorld, spawns: {x,y,z,yaw}[], lucky: {x,y,z,rare,lane}[],
- *   middle: {x,y,z}, arenaSpawns: {x,y,z}[], checkpoints: number[], finishZ: number,
- *   pedestals: {x,y,z}[], shop: {x,y,z} }}
+ *   middle: {x,y,z}, arenaSpawns: {x,y,z}[], checkpoints: number[], finishZ: number }}
  *   spawns are the floating cages' floors (feet), one per lane, in lane order;
  *   checkpoints the z of each checkpoint strip after the start line.
  */
@@ -686,7 +735,7 @@ export function generateMatch(mapId, seed, modeId = 'classic') {
   const plans = Array.from({ length: SECTIONS }, (_, s) => sectionPlan(rng, s, mode))
   buildHub(world)
   const course = buildCourse(world, plans, true)
-  const plaza = buildPlaza(world)
+  buildPlaza(world)
   const arenaSpawns = buildArena(world, ARENA_THEMES[mapId] || ARENA_THEMES.desert)
   return {
     world,
@@ -696,8 +745,6 @@ export function generateMatch(mapId, seed, modeId = 'classic') {
     arenaSpawns,
     checkpoints: course.checkpoints,
     finishZ: LANE_END,
-    pedestals: plaza.pedestals,
-    shop: plaza.shop,
   }
 }
 
