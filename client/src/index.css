@@ -526,6 +526,37 @@ canvas {
   transform: scale(0.92) translateY(2px);
   filter: brightness(1.15);
 }
+/* Touch buttons have their own unit: a third bigger than the HUD's, never too small for a
+   thumb (under 0.75 px it would be on small phones), capped on big tablets. */
+.touch-ui {
+  --tb: clamp(0.75px, calc(var(--u) * 1.28), 1.3px);
+}
+/* A button's icon grows with it. */
+.tbtn svg {
+  width: 38% !important;
+  height: 38% !important;
+}
+.tbtn.tb-eye svg {
+  width: 48% !important;
+  height: 48% !important;
+}
+/* HIT (SWING in the lobby, DOWN when flying) sits beside JUMP, the USE button over it. */
+.tb-hit {
+  bottom: calc(var(--tb) * 6);
+}
+.tb-use {
+  bottom: calc(var(--tb) * 120);
+}
+@media (orientation: landscape) {
+  /* Sideways the hotbar has the bottom row: HIT goes up and to the left of JUMP, clear
+     above it, so only JUMP takes room beside the hotbar. */
+  .touch-ui .tb-hit {
+    bottom: calc(var(--slot) + 30px);
+  }
+  .touch-ui .tb-use {
+    bottom: calc(var(--slot) + 30px + var(--tb) * 112);
+  }
+}
 
 /* --- Motion ---------------------------------------------------------------------------------
  * Everything below animates only transform and opacity (compositor-only, no layout), and
@@ -1312,9 +1343,10 @@ img.heart-low {
 }
 @media (orientation: landscape) {
   .touch-ui {
-    /* Ten tiles (nine slots and the bag; 43u of gaps and frame) centred with the action
-       buttons' 230u kept clear on both sides, plus 8 px: never under the buttons. */
-    --slot: clamp(24px, calc((100vw - var(--u) * 503 - 16px) / 10), 48px);
+    /* Ten tiles (nine slots and the bag; 43u of gaps and frame), centred, with JUMP's
+       corner (16u margin + 116 touch units + 8 px) kept clear on both sides: never under
+       the buttons (HIT sits up above the hotbar, see .tb-hit). */
+    --slot: clamp(24px, calc((100vw - var(--u) * 75 - var(--tb) * 232 - 16px) / 10), 48px);
   }
   .touch-ui .stick-ghost {
     /* The stick hint sits above the hotbar's (and the lobby menu bar's) height. */

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 
 import { armorPoints, EFFECTS, fullSet, ITEMS, RARITIES, RARITY_ORDER, TEAMS } from '@shared/balance'
 
@@ -174,31 +174,11 @@ export function BottomBar() {
         </div>
       </div>
       <div className="hotbar pointer-events-auto flex" style={{ gap: u(3) }}>
-        {Array.from({ length: 9 }, (_, i) => {
-          const slot = me.inv[i]
-          return (
-            <button
-              key={i}
-              type="button"
-              className={`slot relative flex items-center justify-center ${i === me.sel ? 'sel' : ''}`}
-              style={{ width: 'var(--slot)', height: 'var(--slot)' }}
-              onPointerDown={(e) => {
-                e.stopPropagation()
-                selectSlot(i)
-              }}
-            >
-              {slot && <img src={itemIcon(slot.id, sword)} alt="" className="pixelated" style={{ width: '68%', height: '68%' }} draggable={false} />}
-              {slot && slot.n > 1 && (
-                <span key={slot.n} className="txt-o bump absolute" style={{ right: u(3), bottom: u(-2), fontSize: u(18), fontWeight: 700 }}>
-                  {slot.n}
-                </span>
-              )}
-              <span className="absolute opacity-50" style={{ left: u(4), top: u(1), fontSize: u(11) }}>
-                {i + 1}
-              </span>
-            </button>
-          )
-        })}
+        {/* Each slot draws again only when what's in it (or the selection) changes: breaking a
+            block changes one count, not the whole bar. */}
+        {Array.from({ length: 9 }, (_, i) => (
+          <HotbarSlot key={i} index={i} id={me.inv[i]?.id || null} n={me.inv[i]?.n || 0} selected={i === me.sel} sword={sword} />
+        ))}
         {/* The bag: a backpack (the lobby's BAG button's), its key E on a little key cap. */}
         <button
           type="button"
@@ -228,10 +208,45 @@ export function BottomBar() {
   )
 }
 
+/** One hotbar slot: its item and count, its number, and the frame when it's the one in hand. */
+const HotbarSlot = memo(function HotbarSlot({ index, id, n, selected, sword }) {
+  return (
+    <button
+      type="button"
+      className={`slot relative flex items-center justify-center ${selected ? 'sel' : ''}`}
+      style={{ width: 'var(--slot)', height: 'var(--slot)' }}
+      onPointerDown={(e) => {
+        e.stopPropagation()
+        selectSlot(index)
+      }}
+    >
+      {id && <img src={itemIcon(id, sword)} alt="" className="pixelated" style={{ width: '68%', height: '68%' }} draggable={false} />}
+      {id && n > 1 && (
+        <span key={n} className="txt-o bump absolute" style={{ right: u(3), bottom: u(-2), fontSize: u(18), fontWeight: 700 }}>
+          {n}
+        </span>
+      )}
+      <span className="absolute opacity-50" style={{ left: u(4), top: u(1), fontSize: u(11) }}>
+        {index + 1}
+      </span>
+    </button>
+  )
+})
+
 const EFFECT_LABELS = { speed: ['SPEED', '#5fd3ff'], jump: ['JUMP', '#7cff6b'], strength: ['STRENGTH', '#ff5050'], regen: ['REGEN', '#ff7bd5'], burn: ['BURNING', '#ff9a3c'], giant: ['GIANT', '#ffb030'] }
 
+/** Same effects (and the same full set worn)? Every update brings new objects, mostly unchanged. */
+function sameEffects(a, b) {
+  if (fullSet(a.armor) !== fullSet(b.armor)) return false
+  const ka = Object.keys(a.effects || {})
+  const kb = Object.keys(b.effects || {})
+  return ka.length === kb.length && ka.every((k) => a.effects[k] === b.effects?.[k])
+}
+
 /** Armor points as ten little chestplates over the hearts (only when you wear any). */
-function ArmorBar({ armor }) {
+const ArmorBar = memo(ArmorBarIcons, (a, b) => armorPoints(a.armor) === armorPoints(b.armor))
+
+function ArmorBarIcons({ armor }) {
   const points = armorPoints(armor)
   if (!points) return null
   const icons = []
@@ -248,11 +263,21 @@ function ArmorBar({ armor }) {
   )
 }
 
-function EffectChips({ effects, armor }) {
+/**
+ * Your effects with the seconds left. Drawn again only when they change (not on every update
+ * of you); its clock only ticks while there's something to count down.
+ */
+const EffectChips = memo(function EffectChips({ effects, armor }) {
+  const lucky = fullSet(armor) === 'lucky'
+  const any = Object.keys(effects || {}).some((k) => EFFECT_LABELS[k] && EFFECTS[k])
+  if (!any && !lucky) return null
+  return <EffectTimers effects={effects} lucky={lucky} />
+}, sameEffects)
+
+function EffectTimers({ effects, lucky }) {
   const now = useNow(500)
   const at = runtime.me.effectsAt
   const list = Object.entries(effects || {}).filter(([k, ms]) => EFFECT_LABELS[k] && ms - (now - at) > 0 && EFFECTS[k])
-  const lucky = fullSet(armor) === 'lucky'
   if (!list.length && !lucky) return null
   return (
     <div className="flex" style={{ gap: u(6) }}>

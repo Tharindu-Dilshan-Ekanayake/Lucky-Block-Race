@@ -256,8 +256,11 @@ export function GameScene({ onReady }) {
 
   const handleCreated = useCallback(({ gl, scene }) => {
     performance.mark('pp:gl-created')
-    // `?debug` tooling: the scene, for counting what's in it.
-    if (window.__pp) window.__pp.scene = scene
+    // `?debug` tooling: the scene and renderer, for counting what's in them.
+    if (window.__pp) {
+      window.__pp.scene = scene
+      window.__pp.gl = gl
+    }
     // The scene itself never moves: without this, its matrix update every frame would force
     // every object in it to recompute its world matrix too, moving or not.
     scene.matrixAutoUpdate = false
