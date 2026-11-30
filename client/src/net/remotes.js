@@ -4,13 +4,28 @@ import { ANIMS, ITEM_IDS } from '@shared/protocol'
 import { pushFx, runtime } from '../game/runtime'
 
 /**
- * Other players and bots, as the host last described them. Snapshots arrive ~10-20 Hz;
- * the renderer draws everyone ~100 ms in the past, blending between the two snapshots
- * around that moment, so movement looks smooth at any frame rate.
+ * Other players and bots, as the host last described them. Snapshots arrive ~10-20 Hz,
+ * but a player's own position reports only 15 Hz, so some snapshots repeat the last
+ * position: those aren't kept (they'd make movement stop-start). Everyone is drawn a
+ * little in the past - about two gaps between real updates, as measured, plus a margin
+ * for the network's jitter - blending between the two samples around that moment, so
+ * movement looks smooth at any frame rate. A late update doesn't freeze anyone: they
+ * carry on as they were going for a moment.
  */
 
 const MAX_SNAPS = 20
-export const INTERP_MS = 110
+/** How far in the past remotes are drawn: between these, by the measured update gaps. */
+const INTERP_MIN_MS = 110
+const INTERP_MAX_MS = 260
+/** Late data: carry on along the last movement for at most this long. */
+const EXTRAPOLATE_MS = 100
+/** ...and never further than this (blocks). */
+const MAX_GUESS = 1.5
+/** A repeated position within this long of the last real one is a resend, not a stop. */
+const REPEAT_MS = 150
+/** Typical gap between real updates (ms), smoothed over everyone. */
+let gapMs = 67
+export let INTERP_MS = INTERP_MIN_MS
 
 function makeRemote(eid) {
   return {
@@ -58,16 +73,29 @@ export function applySnapshot(zone, e) {
     r.seenAt = now
     r.anim = e[i + 6]
     r.held = ITEM_IDS[e[i + 7]] || 'fist'
+    const x = e[i + 1] / 100
+    const y = e[i + 2] / 100
+    const z = e[i + 3] / 100
+    const yaw = e[i + 4] / 100
+    const pitch = e[i + 5] / 100
+    const prev = r.snaps[r.snaps.length - 1]
+    // The same as last time, soon after it: a resend, no news (see above).
+    if (prev && now - prev.t < REPEAT_MS && prev.x === x && prev.y === y && prev.z === z && prev.yaw === yaw && prev.pitch === pitch) continue
+    if (prev) {
+      const gap = now - prev.t
+      if (gap > 20 && gap < 400) gapMs += (gap - gapMs) * 0.05
+    }
     // Snapshot entries are recycled: no garbage at 20 Hz x 8 players.
     const snap = r.snaps.length >= MAX_SNAPS ? r.snaps.shift() : freeSnaps.pop() || {}
     snap.t = now
-    snap.x = e[i + 1] / 100
-    snap.y = e[i + 2] / 100
-    snap.z = e[i + 3] / 100
-    snap.yaw = e[i + 4] / 100
-    snap.pitch = e[i + 5] / 100
+    snap.x = x
+    snap.y = y
+    snap.z = z
+    snap.yaw = yaw
+    snap.pitch = pitch
     r.snaps.push(snap)
   }
+  INTERP_MS = Math.min(INTERP_MAX_MS, Math.max(INTERP_MIN_MS, gapMs * 2 + 40))
   // Anyone missing from the snapshot left our zone (or died).
   for (const [eid, r] of runtime.remotes) {
     if (r.seenAt === now) continue
@@ -181,15 +209,35 @@ export function interpolateRemotes(dt) {
         break
       }
     }
-    const span = b.t - a.t
-    const k = span > 0 ? Math.min(1, Math.max(0, (t - a.t) / span)) : 1
-    r.x = a.x + (b.x - a.x) * k
-    r.y = a.y + (b.y - a.y) * k
-    r.z = a.z + (b.z - a.z) * k
-    r.yaw = lerpAngle(a.yaw, b.yaw, k)
-    r.pitch = a.pitch + (b.pitch - a.pitch) * k
+    const last = s[s.length - 1]
+    if (a === last && s.length > 1 && t > last.t) {
+      // Past the newest sample (it's late): on along the last movement for a moment - its
+      // average over the last few samples (one uneven gap would overshoot), a block and a
+      // half at most.
+      const before = s[Math.max(0, s.length - 4)]
+      const span = last.t - before.t
+      const ahead = Math.min(t - last.t, EXTRAPOLATE_MS)
+      let k = span > 0 && span < 600 ? ahead / span : 0
+      const step = Math.hypot(last.x - before.x, last.z - before.z) * k
+      if (step > MAX_GUESS) k *= MAX_GUESS / step
+      r.x = last.x + (last.x - before.x) * k
+      r.y = last.y + (last.y - before.y) * k
+      r.z = last.z + (last.z - before.z) * k
+      r.yaw = last.yaw
+      r.pitch = last.pitch
+    } else {
+      const span = b.t - a.t
+      const k = span > 0 ? Math.min(1, Math.max(0, (t - a.t) / span)) : 1
+      r.x = a.x + (b.x - a.x) * k
+      r.y = a.y + (b.y - a.y) * k
+      r.z = a.z + (b.z - a.z) * k
+      r.yaw = lerpAngle(a.yaw, b.yaw, k)
+      r.pitch = a.pitch + (b.pitch - a.pitch) * k
+    }
     const moved = Math.hypot(r.x - px, r.z - pz)
-    r.speed = dt > 0 ? moved / dt : 0
+    // Smoothed: one uneven frame doesn't flick the walk cycle to standing and back.
+    const speed = dt > 0 ? moved / dt : 0
+    r.speed += (Math.min(speed, 20) - r.speed) * Math.min(1, dt * 10)
     r.walkPhase += moved * 2.6
   }
 }

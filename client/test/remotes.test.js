@@ -76,3 +76,46 @@ describe('quick chat bubbles', () => {
     vi.restoreAllMocks()
   })
 })
+
+describe('smooth remote players', () => {
+  beforeEach(() => {
+    clearRemotes()
+    runtime.eid = 1
+    runtime.zone = 'match'
+  })
+
+  it('a repeated snapshot (no new position yet) is not kept, and a late one never freezes anyone', () => {
+    let t = 50_000
+    vi.spyOn(performance, 'now').mockImplementation(() => t)
+    // Moving 1 block per 67 ms update; the 20 Hz snapshots repeat some positions.
+    const xs = [0, 1, 1, 2, 3, 3, 4, 5]
+    for (const x of xs) {
+      applySnapshot('match', entry(2, x, 0))
+      t += 50
+    }
+    const r = runtime.remotes.get(2)
+    expect(r.snaps.map((s) => s.x)).toEqual([0, 1, 2, 3, 4, 5])
+    // The next update is very late: drawn past the newest sample, still moving forward.
+    t += 400
+    interpolateRemotes(1 / 60)
+    const x1 = r.x
+    expect(x1).toBeGreaterThan(5)
+    // ...but only for a moment (no flying off).
+    t += 1000
+    interpolateRemotes(1 / 60)
+    expect(r.x).toBeLessThan(5 + 1.6)
+    vi.restoreAllMocks()
+  })
+
+  it('draws about two update gaps in the past, within limits', () => {
+    let t = 90_000
+    vi.spyOn(performance, 'now').mockImplementation(() => t)
+    for (let i = 0; i < 200; i += 1) {
+      applySnapshot('match', entry(2, i, 0))
+      t += 100
+    }
+    expect(INTERP_MS).toBeGreaterThan(200)
+    expect(INTERP_MS).toBeLessThanOrEqual(260)
+    vi.restoreAllMocks()
+  })
+})

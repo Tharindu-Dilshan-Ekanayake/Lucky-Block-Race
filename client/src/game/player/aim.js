@@ -1,10 +1,10 @@
 import { ITEMS, MELEE_REACH, MOBS, REACH } from '@shared/balance'
 import { sameLane } from '@shared/maps'
 import { cellOverlapsBody, PLAYER } from '@shared/physics'
-import { B, BLOCKS, raycastVoxels, rayBox, stopsAim } from '@shared/voxel'
+import { B, BLOCKS, isLucky, raycastVoxels, rayBox, stopsAim } from '@shared/voxel'
 
 import { runtime } from '../runtime'
-import { hitHelpTarget } from './aimAssist'
+import { findLuckyTarget, hitHelpTarget, luckyHelpOn } from './aimAssist'
 
 /** What the crosshair is on, and where a held block would go (the ghost box), bridging included. */
 
@@ -63,6 +63,34 @@ export function aim(world, ex, ey, ez, dx, dy, dz, target) {
       target.dist = help.dist
     }
   }
+  // ...and a hit just off a lucky block breaks that lucky block.
+  if (target.kind !== 'ent' && target.kind !== 'mob') luckyHelp(world, ex, ey, ez, dx, dy, dz, target)
+}
+
+/**
+ * Touch aim help for lucky blocks (aimAssist.js): while HIT is held and the crosshair
+ * isn't on one, the lucky block nearest it (in reach, in sight) becomes the target.
+ */
+export function luckyHelp(world, ex, ey, ez, dx, dy, dz, target) {
+  if (!runtime.input.attack || !luckyHelpOn()) return false
+  if (target.kind === 'block' && isLucky(target.id)) return false
+  const l = findLuckyTarget(world, ex, ey, ez, dx, dy, dz)
+  if (!l) return false
+  aimAt(target, l)
+  return true
+}
+
+/** Points `target` at lucky block `l` (from findLuckyTarget / luckyAhead). */
+export function aimAt(target, l) {
+  target.kind = 'block'
+  target.x = l.x
+  target.y = l.y
+  target.z = l.z
+  target.nx = 0
+  target.ny = 0
+  target.nz = 0
+  target.id = l.id
+  target.dist = l.dist
 }
 
 /** Can a block go in cell (x, y, z) right now (free, touching a block, not in anyone)? */
