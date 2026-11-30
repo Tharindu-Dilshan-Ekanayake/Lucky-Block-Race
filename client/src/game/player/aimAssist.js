@@ -1,7 +1,7 @@
-import { MELEE_REACH, MOBS } from '@shared/balance'
+import { MELEE_REACH, MOBS, REACH } from '@shared/balance'
 import { sameLane } from '@shared/maps'
 import { PLAYER } from '@shared/physics'
-import { rayBox, raycastVoxels, stopsAim } from '@shared/voxel'
+import { isLucky, rayBox, raycastVoxels, stopsAim } from '@shared/voxel'
 
 import { getGame } from '../../store/game'
 import { runtime } from '../runtime'
@@ -35,6 +35,94 @@ const found = { kind: null, eid: 0, mobId: 0, x: 0, y: 0, z: 0, angle: 0, dist: 
 
 export function aimHelpOn() {
   return runtime.input.touch && runtime.zone === 'match' && getGame().settings.aimHelp !== false
+}
+
+// --- Lucky blocks ---------------------------------------------------------------------
+//
+// The same help for what a touch player mostly hits in the race - lucky blocks (and the
+// lobby's practice ones): while HIT is held the view leans towards the one nearest the
+// crosshair and a hit just off it still breaks it; and walking into one breaks it with no
+// button at all (luckyAhead). Only blocks the host would let you break: your lane, in
+// reach, in sight.
+
+/** Lucky blocks count within this of your eye (the host allows REACH and some slack). */
+const LUCKY_RANGE = REACH
+/** Radians either side of the crosshair (about 23 degrees). */
+const LUCKY_CONE = 0.4
+
+/** The lucky block found (reused): its cell, centre, and how far off the crosshair. */
+const lucky = { x: 0, y: 0, z: 0, id: 0, cx: 0, cy: 0, cz: 0, angle: 0, dist: 0 }
+
+/** Touch player with aim help on (Settings), in a round or the lobby. */
+export function luckyHelpOn() {
+  return runtime.input.touch && runtime.zone !== 'spec' && getGame().settings.aimHelp !== false
+}
+
+/**
+ * The lucky block nearest the crosshair (looking along dx, dy, dz from the eye) within
+ * LUCKY_CONE and reach, in your lane and in sight - or null. Reused: copy what you need.
+ */
+export function findLuckyTarget(world, ex, ey, ez, dx, dy, dz) {
+  let best = Infinity
+  const r = Math.ceil(LUCKY_RANGE)
+  const bx = Math.floor(ex)
+  const by = Math.floor(ey)
+  const bz = Math.floor(ez)
+  for (let x = bx - r; x <= bx + r; x += 1) {
+    for (let y = by - r; y <= by + r; y += 1) {
+      for (let z = bz - r; z <= bz + r; z += 1) {
+        const id = world.get(x, y, z)
+        if (!isLucky(id)) continue
+        const vx = x + 0.5 - ex
+        const vy = y + 0.5 - ey
+        const vz = z + 0.5 - ez
+        const dist = Math.hypot(vx, vy, vz)
+        if (dist > LUCKY_RANGE || dist < 0.2 || !sameLane(ex, ez, x + 0.5, z + 0.5)) continue
+        const cos = (vx * dx + vy * dy + vz * dz) / dist
+        const angle = Math.acos(cos > 1 ? 1 : cos < -1 ? -1 : cos)
+        const score = angle + dist * 0.02
+        if (angle > LUCKY_CONE || score >= best) continue
+        // In sight: the first thing the line from your eye meets is this block.
+        const hit = raycastVoxels(world, ex, ey, ez, vx / dist, vy / dist, vz / dist, dist + 0.5, stopsAim)
+        if (!hit || hit.x !== x || hit.y !== y || hit.z !== z) continue
+        best = score
+        lucky.x = x
+        lucky.y = y
+        lucky.z = z
+        lucky.id = id
+        lucky.cx = x + 0.5
+        lucky.cy = y + 0.5
+        lucky.cz = z + 0.5
+        lucky.angle = angle
+        lucky.dist = hit.dist
+      }
+    }
+  }
+  return best < Infinity ? lucky : null
+}
+
+/**
+ * A lucky block right in front of you where you're walking (`wishX`, `wishZ`: the way the
+ * stick pushes you, in the world), at your feet or head - the one you're walking into - or
+ * null. Reused: copy what you need.
+ */
+export function luckyAhead(world, b, wishX, wishZ) {
+  const len = Math.hypot(wishX, wishZ)
+  if (len < 0.3) return null
+  const reach = PLAYER.halfW + 0.45
+  const x = Math.floor(b.x + (wishX / len) * reach)
+  const z = Math.floor(b.z + (wishZ / len) * reach)
+  for (const y of [Math.floor(b.y + 0.1), Math.floor(b.y + 1.1)]) {
+    const id = world.get(x, y, z)
+    if (!isLucky(id) || !sameLane(b.x, b.z, x + 0.5, z + 0.5)) continue
+    lucky.x = x
+    lucky.y = y
+    lucky.z = z
+    lucky.id = id
+    lucky.dist = Math.hypot(x + 0.5 - b.x, z + 0.5 - b.z)
+    return lucky
+  }
+  return null
 }
 
 function consider(world, ex, ey, ez, dx, dy, dz, cone, range, kind, id, tx, ty, tz) {
@@ -91,18 +179,38 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
  * it helps.
  */
 export function assistLook(world, dt, ex, ey, ez, looked = 0) {
-  if (!runtime.input.attack || !aimHelpOn()) return
+  if (!runtime.input.attack) return
   const p = runtime.player
   const cp = Math.cos(p.pitch)
-  const t = findAimTarget(world, ex, ey, ez, -Math.sin(p.yaw) * cp, Math.sin(p.pitch), -Math.cos(p.yaw) * cp, CONE, RANGE)
-  if (!t) return
-  const vx = t.x - ex
-  const vz = t.z - ez
+  const dx = -Math.sin(p.yaw) * cp
+  const dy = Math.sin(p.pitch)
+  const dz = -Math.cos(p.yaw) * cp
+  // An enemy first (they hit back); else a lucky block.
+  let tx
+  let ty
+  let tz
+  let off
+  const t = aimHelpOn() ? findAimTarget(world, ex, ey, ez, dx, dy, dz, CONE, RANGE) : null
+  if (t) {
+    tx = t.x
+    ty = t.y
+    tz = t.z
+    off = t.angle / CONE
+  } else {
+    const l = luckyHelpOn() ? findLuckyTarget(world, ex, ey, ez, dx, dy, dz) : null
+    if (!l || l.angle < 0.04) return
+    tx = l.cx
+    ty = l.cy
+    tz = l.cz
+    off = l.angle / LUCKY_CONE
+  }
+  const vx = tx - ex
+  const vz = tz - ez
   let dYaw = Math.atan2(-vx, -vz) - p.yaw
   while (dYaw > Math.PI) dYaw -= Math.PI * 2
   while (dYaw < -Math.PI) dYaw += Math.PI * 2
-  const dPitch = Math.atan2(t.y - ey, Math.hypot(vx, vz)) - p.pitch
-  const k = ((1 - t.angle / CONE) * TURN * dt) / (1 + looked * 40)
+  const dPitch = Math.atan2(ty - ey, Math.hypot(vx, vz)) - p.pitch
+  const k = ((1 - off) * TURN * dt) / (1 + looked * 40)
   p.yaw += clamp(dYaw, -k, k)
   p.pitch = clamp(p.pitch + clamp(dPitch, -k * 0.5, k * 0.5), -1.55, 1.55)
 }

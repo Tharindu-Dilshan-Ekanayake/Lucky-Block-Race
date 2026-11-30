@@ -16,8 +16,8 @@ import { installInput, wantsSprint } from './input'
 import { pushFx, runtime } from './runtime'
 import { lobbyLayout, setBlock, worldState } from './world'
 import { BOW_FULL_MS, placeCamera } from './player/camera'
-import { aim, findPlacement, heldId } from './player/aim'
-import { assistLook } from './player/aimAssist'
+import { aim, aimAt, findPlacement, heldId } from './player/aim'
+import { assistLook, findLuckyTarget, luckyAhead, luckyHelpOn } from './player/aimAssist'
 
 /**
  * You: movement against the voxel world (the same physics as the bots on the server),
@@ -95,6 +95,9 @@ export default function Player() {
         mx /= len
         mz /= len
       }
+      // Which way you're pushing (touch auto-hit walks into lucky blocks with it).
+      p.wishX = mx
+      p.wishZ = mz
       const sneak = !frozen && (input.sneak || input.sneakToggle)
       // Holding blocks in a round: you never walk off an edge by accident (jumping
       // still can) - so bridging doesn't need C.
@@ -155,6 +158,15 @@ export default function Player() {
     target.kind = null
     if (!spectating && runtime.zone === 'match') {
       aim(world, b.x, eyeY, b.z, dx, dy, dz, target)
+      // Touch: walking into a lucky block breaks it, no button needed (aim help, Settings).
+      state.autoHit = false
+      if (!input.attack && target.kind !== 'ent' && target.kind !== 'mob' && !frozen && luckyHelpOn() && canAct()) {
+        const ahead = luckyAhead(world, b, p.wishX || 0, p.wishZ || 0)
+        if (ahead) {
+          aimAt(target, ahead)
+          state.autoHit = true
+        }
+      }
       findPlacement(world, b, eyeY, dx, dy, dz)
       if (!frozen) act(state, world, now, dt, b, eyeY, dx, dy, dz)
     } else {
@@ -166,14 +178,17 @@ export default function Player() {
       let pop = null
       if (runtime.zone === 'lobby') {
         const hit = raycastVoxels(world, b.x, eyeY, b.z, dx, dy, dz, REACH, stopsAim)
-        if (hit && isLucky(hit.id)) {
-          pop = hit
+        // Touch aim help: a tap just off a practice lucky block pops it too.
+        const help = !(hit && isLucky(hit.id)) && input.attack && luckyHelpOn() ? findLuckyTarget(world, b.x, eyeY, b.z, dx, dy, dz) : null
+        if (help) pop = help
+        else if (hit && isLucky(hit.id)) pop = hit
+        if (pop) {
           target.kind = 'block'
-          target.x = hit.x
-          target.y = hit.y
-          target.z = hit.z
-          target.id = hit.id
-          target.dist = hit.dist
+          target.x = pop.x
+          target.y = pop.y
+          target.z = pop.z
+          target.id = pop.id
+          target.dist = pop.dist
         }
       }
       if (runtime.zone === 'lobby' && !frozen && input.attack && !st.attackWas && now - runtime.swingAt > 280) {
@@ -206,7 +221,7 @@ function useStateRef() {
   return stateBag
 }
 
-const stateBag = { attackWas: false, useWas: false, placeAt: 0, swingSentAt: 0, throwAt: 0, digSoundAt: 0, digCooldownUntil: 0 }
+const stateBag = { autoHit: false, attackWas: false, useWas: false, placeAt: 0, swingSentAt: 0, throwAt: 0, digSoundAt: 0, digCooldownUntil: 0 }
 
 function act(st, world, now, dt, b, eyeY, dx, dy, dz) {
   const input = runtime.input
@@ -220,9 +235,11 @@ function act(st, world, now, dt, b, eyeY, dx, dy, dz) {
   st.attackWas = input.attack
   st.useWas = input.use
   const dig = runtime.dig
+  // Held HIT - or walking into a lucky block on touch (autoHit, set above).
+  const attacking = input.attack || st.autoHit
 
   // --- Left button: hit, or break.
-  if (input.attack && fight) {
+  if (attacking && fight) {
     if (target.kind === 'ent' || target.kind === 'mob') {
       dig.progress = 0
       if (now - runtime.attackAt >= ATTACK_COOLDOWN_MS) {
