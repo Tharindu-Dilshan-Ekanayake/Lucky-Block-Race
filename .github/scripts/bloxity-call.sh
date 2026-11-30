@@ -32,7 +32,12 @@ no_answer=" 6 7 16 18 28 35 52 55 56 92 "
 
 # The reply on one line, HTML tags dropped (an nginx error page), at most 300 characters.
 reply_line() {
-  sed -e 's/<[^>]*>/ /g' "$reply" | tr -s '\r\n\t ' ' ' | cut -c1-300
+  sed -e 's/<[^>]*>/ /g' "$reply" | tr -s '\r\n\t ' ' ' | sed -e 's/^ //; s/ $//' | cut -c1-300
+}
+
+# "HTTP 503", or "no answer" when there was none.
+said() {
+  if [[ "$status" == 000 ]]; then echo "no answer"; else echo "HTTP $status"; fi
 }
 
 for ((try = 1; try <= tries; try++)); do
@@ -54,7 +59,7 @@ for ((try = 1; try <= tries; try++)); do
       *) retry=0 ;;
     esac
   fi
-  echo "$what: try $try of $tries: HTTP $status $(reply_line)"
+  echo "$what: try $try of $tries: $(said) $(reply_line)"
   ((retry == 1 && try < tries)) || break
   echo "  Bloxity looks down or busy; trying again in ${waits[try - 1]}s"
   sleep "${waits[try - 1]}"
@@ -70,7 +75,7 @@ else
     *) hint="the platform refused the request; its reply says why." ;;
   esac
 fi
-msg="$what failed (HTTP $status): $hint"
+msg="$what failed ($(said)): $hint"
 body="$(reply_line)"
 if [[ -n "${body// /}" ]]; then msg="$msg Reply: $body"; fi
 echo "::error title=$what failed::${msg//%/%25}"

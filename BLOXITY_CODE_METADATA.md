@@ -191,7 +191,9 @@ Hosted on Bloxity Legion as game `lucky-block-race` (`.github/workflows/deploy.y
 `dev` branch to the dev channel, `main` to prod; seatCap 8 = the room's maxClients). On a
 deploy or scale-in (SIGTERM) each room locks, lets a round being played finish (8 min at
 most, `GameRoom.onBeforeShutdown`), starts no new one, saves everyone and lets them go:
-their client rejoins through the matchmaker onto the fresh pod.
+their client rejoins through the matchmaker onto the fresh pod. The workflow's calls to
+Bloxity (`.github/scripts/bloxity-call.sh`) retry for about 10 minutes while the platform
+is down or busy (no answer, 429, 5xx); a refusal fails at once with the reason on the PR.
 
 | Variable                | Purpose                                                       |
 |-------------------------|---------------------------------------------------------------|
