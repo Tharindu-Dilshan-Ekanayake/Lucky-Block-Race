@@ -195,6 +195,12 @@ their client rejoins through the matchmaker onto the fresh pod. The workflow's c
 Bloxity (`.github/scripts/bloxity-call.sh`) retry for about 10 minutes while the platform
 is down or busy (no answer, 429, 5xx); a refusal fails at once with the reason on the PR.
 
+An error in a message handler, the game loop or a timer is never fatal:
+`GameRoom.onUncaughtException` logs it (one line with where it happened, so Boxity's Game
+Health shows the place; `server/src/errors.js`) and the room carries on. Without it
+Colyseus shut the whole server down on the first error. A game loop failing for 2 s in a
+row calls the round off (`GameHost.abortRound`): everyone back to the lobby.
+
 | Variable                | Purpose                                                       |
 |-------------------------|---------------------------------------------------------------|
 | `BLOXITY_REPORT_TOKEN`  | Token for leaderboard and room reports (none set = no reports) |

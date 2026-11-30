@@ -95,7 +95,7 @@ export function ModesPanel() {
           {t('BOTS')}
         </span>
         {[
-          ['normal', 'WITH BOTS', '#3fae4a'],
+          ['easy', 'WITH BOTS', '#3fae4a'],
           ['off', 'NO BOTS', '#d8443a'],
         ].map(([id, text, color]) => {
           const mine = phase.myBotVote === id
@@ -142,6 +142,8 @@ function nextRoundIn(phase, now) {
 export function RoundBar() {
   const phase = useGame((s) => s.phase)
   const touchUI = useGame((s) => s.touchUI)
+  // Until the server answers, there is no round state yet: say so, not "waiting".
+  const connecting = useGame((s) => s.net.mode === 'connecting')
   const now = useNow(250)
   const left = Math.max(0, phase.endsAt - now)
   const voting = phase.phase === 'intermission' && phase.voteStage === 'mode' && !phase.afk
@@ -156,7 +158,8 @@ export function RoundBar() {
   }, [voting])
 
   let text
-  if (phase.afk) text = t('You are AFK: you sit the next round out')
+  if (connecting) text = t('Connecting to the server...')
+  else if (phase.afk) text = t('You are AFK: you sit the next round out')
   else if (phase.phase === 'waiting') text = t('Waiting for players...')
   else if (voting) text = t('Vote for a mode: {s}s', { s: Math.ceil(left / 1000) })
   else if (phase.phase === 'intermission') text = t('Round starts in {time}', { time: formatClock(left) })

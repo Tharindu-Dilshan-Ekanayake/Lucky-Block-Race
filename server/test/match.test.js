@@ -650,8 +650,9 @@ test('alone in the room you race alone, then bots join you for the battle', () =
   const { host, sent, until } = makeHost(29)
   host.join('a', 'A')
   assert.ok(until(() => host.phase === 'cages'))
-  assert.equal(host.match.botLevel, 'normal')
-  assert.equal(last(sent.get('a'), 'phase').botLevel, 'normal')
+  // Easy bots unless someone votes otherwise.
+  assert.equal(host.match.botLevel, 'easy')
+  assert.equal(last(sent.get('a'), 'phase').botLevel, 'easy')
   assert.equal(host.aliveFighters().length, 1)
   assert.ok(until(() => host.phase === 'fight'))
   // Finishing the race alone ends it at once: straight to the arena.
