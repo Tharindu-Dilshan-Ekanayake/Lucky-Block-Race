@@ -6,6 +6,7 @@ import { PlayerSession } from '../../../shared/session.js'
 import { resolveIdentity, verifyAdReward } from '../bloxityApi.js'
 import { reportLeaver } from '../bloxityLeaderboards.js'
 import { carryOverGuest, loadProfile, recordEvent, saveProfile } from '../db.js'
+import { reportError } from '../errors.js'
 import { applyGemsForSession } from '../gems.js'
 import { getLeaderboards } from '../leaderboards.js'
 import { activePlayers, liveRooms } from '../registry.js'
@@ -27,6 +28,11 @@ const DRAIN_MAX_MS = 8 * 60_000
 const POD = process.env.POD_NAME || `local-${process.pid}`
 /** Least time between two 'gemsCheck's from one player (each is a database query). */
 const GEMS_CHECK_MS = 2000
+/**
+ * The game loop failing this many ticks in a row (2 s) means the round is stuck on bad
+ * state: it's called off and everyone goes back to the lobby.
+ */
+const STUCK_TICKS = 2 * GameHost.SIM_HZ
 
 /** Round messages the host handles; everything else is a lobby/profile action. */
 const HOST_MESSAGES = new Set(['tut', 'pos', 'sel', 'dig', 'break', 'place', 'attack', 'use', 'swing', 'vote', 'afk', 'spectate', 'lobby', 'look', 'qc', 'voteMap', 'voteBots', 'joinRound', 'invMove'])
@@ -100,7 +106,19 @@ export class GameRoom extends Room {
       }
     })
 
-    this.autosave = setInterval(() => this.saveAll(), AUTOSAVE_MS)
+    this.autosave = setInterval(() => this.saveAll().catch((err) => reportError(err, 'autosave', this.roomId)), AUTOSAVE_MS)
+  }
+
+  /**
+   * An error thrown in a message handler, the game loop or a timer lands here (Colyseus
+   * catches them all once this exists): it's logged, with where it happened, and the room
+   * carries on. Without it Colyseus counts the error as uncaught and shuts the whole
+   * server down, every room on the pod with it: players were left in a lobby that could
+   * start no round ("Waiting for players..."), and new players couldn't join.
+   */
+  onUncaughtException(err, methodName) {
+    const where = err?.type !== undefined ? `${methodName} '${err.type}'` : methodName
+    reportError(err?.cause || err, where, this.roomId)
   }
 
   /** Sends to a player by session id (the current client object, after reconnects). */
@@ -272,7 +290,27 @@ export class GameRoom extends Room {
   }
 
   tick(dt) {
-    this.host.tick(dt)
-    for (const member of this.members.values()) member.session.tick(dt)
+    try {
+      this.host.tick(dt)
+      this.failedTicks = 0
+    } catch (err) {
+      reportError(err, 'tick', this.roomId)
+      this.failedTicks = (this.failedTicks || 0) + 1
+      // Still failing after STUCK_TICKS: the round is called off, so the room isn't stuck.
+      if (this.failedTicks % STUCK_TICKS === 0) {
+        try {
+          this.host.abortRound()
+        } catch (abortErr) {
+          reportError(abortErr, 'abortRound', this.roomId)
+        }
+      }
+    }
+    for (const member of this.members.values()) {
+      try {
+        member.session.tick(dt)
+      } catch (err) {
+        reportError(err, 'session tick', this.roomId)
+      }
+    }
   }
 }

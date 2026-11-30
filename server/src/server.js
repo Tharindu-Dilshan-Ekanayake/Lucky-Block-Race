@@ -7,6 +7,7 @@ import { resolveIdentity } from './bloxityApi.js'
 import { bloxity } from './bloxityEnv.js'
 import { startBloxityLeaderboards } from './bloxityLeaderboards.js'
 import { closeStorage, flushEvents, openStorage, recentEvents } from './db.js'
+import { reportError } from './errors.js'
 import { gemsWebhook, startGemsPoller } from './gems.js'
 import { installRoomReporter } from './legionRoomReporter.js'
 import { startLeaderboards } from './leaderboards.js'
@@ -16,6 +17,10 @@ import { summarize } from '../../shared/analytics.js'
 
 // Bloxity Legion injects PORT (HTTP and WebSocket share it); 2567 is Colyseus's usual.
 const PORT = Number(process.env.PORT || 2567)
+
+// A promise nobody caught (a background save failing, say) is logged, never fatal: by
+// default Node turns it into an uncaught error, and Colyseus shuts the server down on one.
+process.on('unhandledRejection', (err) => reportError(err, 'unhandled rejection'))
 
 /**
  * Browser origins allowed to call /api: Legion's CLIENT_ORIGIN (the game's site), the

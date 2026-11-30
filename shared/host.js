@@ -507,9 +507,9 @@ export class GameHost {
     this.lockedMode = null
     this.lockedBots = null
     this.voteStage = 'mode'
-    // A no-bots round needs two people; alone, (Medium) bots join in.
+    // A no-bots round needs two people; alone, (Easy) bots join in.
     if (botLevel === 'off' && humans.length < 2) {
-      botLevel = 'normal'
+      botLevel = 'easy'
       // Only worth saying if someone actually asked for no bots.
       if ([...this.members.values()].some((m) => m.botVote === 'off')) this.toZone('lobby', 'toast', { text: 'No-bots rounds need 2 players - bots join in!' })
     }
@@ -755,16 +755,16 @@ export class GameHost {
 
   /**
    * The bots the room voted for (they fill the battle up to ROUND.fightSize); with no
-   * votes, Medium. Alone in the room there are always bots: the level voted for, else Medium.
+   * votes, Easy. Alone in the room there are always bots: the level voted for, else Easy.
    */
   pickBotLevel() {
     if (this.eligibleMembers().length < 2) {
       const mine = [...this.members.values()].map((m) => m.botVote).find((v) => v && v !== 'off')
-      return mine || 'normal'
+      return mine || 'easy'
     }
     const counts = this.botVoteCounts()
     const best = Math.max(0, ...Object.values(counts))
-    if (!best) return 'normal'
+    if (!best) return 'easy'
     const top = BOT_LEVEL_IDS.filter((id) => counts[id] === best)
     return top[Math.floor(this.random() * top.length)]
   }
@@ -1223,7 +1223,10 @@ export class GameHost {
     mob.body.pushZ += (dirZ / len) * push
     mob.hp -= dmg
     this.toMatchViewers('mobHurt', { id: mob.id, by: ent?.eid ?? null, dmg })
-    if (mob.hp <= 0) this.removeMob(this.match.mobs.indexOf(mob), ent)
+    // Two hits in one moment (two arrows): the second finds it already gone - and must
+    // not take another mob with it.
+    const index = this.match.mobs.indexOf(mob)
+    if (mob.hp <= 0 && index >= 0) this.removeMob(index, ent)
   }
 
   /** Where blocks can be broken or placed: your lane in the race, the arena in the battle. */
@@ -1321,6 +1324,17 @@ export class GameHost {
     this.phase = 'waiting'
     this.maybeStartIntermission(ROUND.intermissionAfterMs)
     this.phaseDirty = true
+  }
+
+  /**
+   * Calls the round off: the server's game loop kept failing on it (GameRoom.tick). No
+   * results; everyone heads back to the lobby, where the next round starts as usual.
+   */
+  abortRound() {
+    if (!this.match) return
+    this.log('round called off: the game loop kept failing on it')
+    for (const member of this.members.values()) this.sendTo(member.cid, 'toast', { text: 'Something went wrong with that round - back to the lobby!', kind: 'error' })
+    this.backToLobby()
   }
 
   toLobby(ent, announce = true) {

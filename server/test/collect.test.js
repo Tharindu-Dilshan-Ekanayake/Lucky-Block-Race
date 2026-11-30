@@ -152,3 +152,22 @@ test('everyone sees the title you wear and the trail you run with', () => {
   assert.equal(after.title, null)
   assert.equal(after.trail, null)
 })
+
+test('two hits on a mob in the same moment beat only that mob, never another one', () => {
+  const { host, advance } = makeHost(8)
+  host.join('p1', 'Archer')
+  advance(ROUND.intermissionMs + ROUND.cagesMs + 300)
+  const m = host.match
+  const me = host.entOf('p1')
+  me.y = TRACK_Y + 1
+  me.z += 4
+  host.unlucky(me, 'spiders', Math.floor(me.x), TRACK_Y + 1, Math.floor(me.z) + 4)
+  assert.ok(m.mobs.length >= 2, 'a few spiders')
+  const [target, ...others] = m.mobs
+  // The killing hit, then a second one landing on the already-beaten mob (two arrows).
+  host.hurtMob(target, 99, me, 0, 1, 1)
+  host.hurtMob(target, 99, me, 0, 1, 1)
+  assert.ok(!m.mobs.includes(target), 'beaten')
+  for (const other of others) assert.ok(m.mobs.includes(other), 'the others are untouched')
+  assert.equal(me.mobs, 1)
+})
