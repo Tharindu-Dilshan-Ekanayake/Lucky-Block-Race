@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 
 import { heartUrl, u } from './format'
 
@@ -11,7 +11,8 @@ export function Button({ color = '#4a8f2c', className = '', style, children, ...
   )
 }
 
-export function Hearts({ hp, maxHp, size = 22 }) {
+/** Drawn again only when health changes (updates of you come often: a block broken, a step...). */
+export const Hearts = memo(function Hearts({ hp, maxHp, size = 22 }) {
   // Remember the last health to tell a hit from a heal (React's "previous render" pattern).
   const [last, setLast] = useState(hp)
   const [change, setChange] = useState({ kind: '', n: 0 })
@@ -40,7 +41,7 @@ export function Hearts({ hp, maxHp, size = 22 }) {
       ))}
     </div>
   )
-}
+})
 
 /**
  * Title text: gradient fill, thick outline, drop shadow (see .fancy in index.css).

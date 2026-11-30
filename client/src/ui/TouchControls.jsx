@@ -22,7 +22,9 @@ import { isTouchDevice } from './device'
  */
 
 const LOOK_SPEED = 0.0055
-const STICK = 64
+const STICK = 74
+/** The touch buttons' unit (--tb in index.css): `n` of it, as CSS. */
+const tb = (n) => `calc(var(--tb) * ${n})`
 
 /** Fingers on the aiming buttons (hit, use): button key -> { id, x, y } or null. */
 const aimFingers = {}
@@ -213,13 +215,15 @@ export default function TouchControls() {
   const item = ITEMS[heldId]
   const use = actionFor(item)
   const attackIcon = item?.kind === 'sword' ? 'sword' : 'pick'
+  // Buttons are sized in the touch unit (--tb, index.css): a third bigger than the HUD's
+  // and never small, so a thumb finds them on any phone. Their icons follow their size.
   const face = (size, rgb, alpha = 0.82) => ({
-    width: u(size),
-    height: u(size),
+    width: tb(size),
+    height: tb(size),
     background: `radial-gradient(circle at 35% 30%, rgba(${rgb},${alpha + 0.12}) 0%, rgba(${rgb},${alpha}) 55%, rgba(${rgb},${alpha - 0.15}) 100%)`,
   })
   const label = (text, size = 13) => (
-    <span className="txt-o" style={{ fontSize: u(size), marginTop: u(2), letterSpacing: '0.05em' }}>
+    <span className="txt-o" style={{ fontSize: tb(size), marginTop: tb(2), letterSpacing: '0.05em' }}>
       {text}
     </span>
   )
@@ -229,7 +233,7 @@ export default function TouchControls() {
       {/* The stick: where it rests until you touch, then under your thumb. */}
       {knob ? (
         <div className="pointer-events-none absolute" style={{ left: knob.ox - STICK, top: knob.oy - STICK, width: STICK * 2, height: STICK * 2, borderRadius: '50%', background: 'radial-gradient(circle, rgba(255,255,255,0.08), rgba(255,255,255,0.2))', border: '3px solid rgba(255,255,255,0.45)' }}>
-          <div ref={knobRef} className="absolute" style={{ left: STICK - 28, top: STICK - 28, willChange: 'transform', width: 56, height: 56, borderRadius: '50%', background: 'radial-gradient(circle at 35% 30%, #ffffff, #cfd8ff)', border: '3px solid rgba(13,10,24,0.6)', boxShadow: '0 4px 0 rgba(0,0,0,0.3)' }} />
+          <div ref={knobRef} className="absolute" style={{ left: STICK - 32, top: STICK - 32, willChange: 'transform', width: 64, height: 64, borderRadius: '50%', background: 'radial-gradient(circle at 35% 30%, #ffffff, #cfd8ff)', border: '3px solid rgba(13,10,24,0.6)', boxShadow: '0 4px 0 rgba(0,0,0,0.3)' }} />
         </div>
       ) : (
         <div className="stick-ghost pointer-events-none absolute flex items-center justify-center" style={{ left: 28, bottom: 28, width: STICK * 2, height: STICK * 2, borderRadius: '50%', border: '3px dashed rgba(255,255,255,0.35)', background: 'rgba(255,255,255,0.06)' }}>
@@ -239,26 +243,27 @@ export default function TouchControls() {
         </div>
       )}
 
-      <div className="touch-cluster absolute" style={{ right: u(16), bottom: u(16), width: u(300), height: u(300) }}>
-        {/* Jump: the biggest, under your thumb's resting spot. */}
-        <button type="button" className={`tbtn absolute ${held.jump ? 'held' : ''}`} style={{ ...face(108, '74,160,60'), right: 0, bottom: 0 }} {...hold('jump')}>
+      <div className="touch-cluster absolute" style={{ right: u(16), bottom: u(16), width: tb(330), height: tb(330) }}>
+        {/* Jump: the biggest, in the corner under your thumb's resting spot. */}
+        <button type="button" className={`tbtn absolute ${held.jump ? 'held' : ''}`} style={{ ...face(116, '74,160,60'), right: 0, bottom: 0 }} {...hold('jump')}>
           <GameIcon name="up" size={40} />
-          {label(flying ? 'UP' : 'JUMP')}
+          {label(flying ? 'UP' : 'JUMP', 14)}
         </button>
+        {/* Beside it (sideways: up and to the left, over the hotbar - see .tb-hit). */}
         {flying && (
-          <button type="button" className={`tbtn absolute ${held.sneak ? 'held' : ''}`} style={{ ...face(88, '75,85,99', 0.8), right: u(118), bottom: u(4) }} {...hold('sneak')}>
+          <button type="button" className={`tbtn tb-hit absolute ${held.sneak ? 'held' : ''}`} style={{ ...face(96, '75,85,99', 0.8), right: tb(124) }} {...hold('sneak')}>
             <GameIcon name="down" size={32} />
             {label('DOWN', 12)}
           </button>
         )}
         {zone === 'match' && (
           <>
-            <button type="button" className={`tbtn absolute ${held.attack ? 'held' : ''}`} style={{ ...face(96, '216,68,58'), right: u(118), bottom: u(4) }} {...hold('attack', true)}>
+            <button type="button" className={`tbtn tb-hit absolute ${held.attack ? 'held' : ''}`} style={{ ...face(104, '216,68,58'), right: tb(124) }} {...hold('attack', true)}>
               <GameIcon name={attackIcon} size={36} />
-              {label(item?.kind === 'sword' ? 'HIT' : 'BREAK')}
+              {label(item?.kind === 'sword' ? 'HIT' : 'BREAK', 14)}
             </button>
             {use && (
-              <button type="button" className={`tbtn absolute ${held.use ? 'held' : ''}`} style={{ ...face(88, use.color), right: u(128), bottom: u(114) }} {...hold('use', true)}>
+              <button type="button" className={`tbtn tb-use absolute ${held.use ? 'held' : ''}`} style={{ ...face(92, use.color), right: tb(130) }} {...hold('use', true)}>
                 <GameIcon name={use.icon} size={32} />
                 {label(use.label, 12)}
               </button>
@@ -266,7 +271,7 @@ export default function TouchControls() {
             <button
               type="button"
               className="tbtn absolute"
-              style={{ ...face(66, sneak ? '246,181,45' : '75,85,99', sneak ? 0.92 : 0.75), right: u(20), bottom: u(124) }}
+              style={{ ...face(72, sneak ? '246,181,45' : '75,85,99', sneak ? 0.92 : 0.75), right: tb(22), bottom: tb(124) }}
               onTouchStart={(e) => {
                 e.stopPropagation()
                 setSneak((v) => !v)
@@ -277,8 +282,8 @@ export default function TouchControls() {
             </button>
             <button
               type="button"
-              className="tbtn absolute"
-              style={{ ...face(54, '75,85,99', 0.7), right: u(30), bottom: u(204) }}
+              className="tbtn tb-eye absolute"
+              style={{ ...face(60, '75,85,99', 0.7), right: tb(28), bottom: tb(204) }}
               onTouchStart={(e) => {
                 e.stopPropagation()
                 runtime.camera.mode = runtime.camera.mode === 'first' ? 'third' : 'first'
@@ -289,9 +294,9 @@ export default function TouchControls() {
           </>
         )}
         {zone === 'lobby' && (
-          <button type="button" className={`tbtn absolute ${held.attack ? 'held' : ''}`} style={{ ...face(80, '216,68,58'), right: u(118), bottom: u(8) }} {...hold('attack', true)}>
+          <button type="button" className={`tbtn tb-hit absolute ${held.attack ? 'held' : ''}`} style={{ ...face(96, '216,68,58'), right: tb(124) }} {...hold('attack', true)}>
             <GameIcon name="sword" size={30} />
-            {label('SWING', 12)}
+            {label('SWING', 13)}
           </button>
         )}
       </div>

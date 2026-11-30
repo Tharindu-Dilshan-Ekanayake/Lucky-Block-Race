@@ -116,17 +116,18 @@ function readSaved() {
 }
 
 /**
- * Phones and small CPUs (4 cores or fewer) start on LOW, the safe choice; anything bigger
- * starts on MEDIUM, and the performance monitor drops it to LOW by itself if FPS stays
- * under 45 (`degrade`, auto-picked levels only). A level picked in Settings is
- * remembered on this device and wins over both.
+ * Every device starts on LOW, the safe choice (weak PCs and phones run it smoothly); under
+ * 45 FPS the performance monitor lowers the resolution by itself. A level picked in
+ * Settings is remembered on this device and wins.
  */
 export const DEFAULT_LEVEL = 'LOW'
 
+/**
+ * Everyone starts on LOW, so the game runs smoothly on a weak PC or phone from the first
+ * second; a stronger machine can be turned up in Settings (remembered on this device).
+ */
 function detectLevel() {
-  if (typeof navigator === 'undefined') return DEFAULT_LEVEL
-  const cores = navigator.hardwareConcurrency || 0
-  return isMobileDevice() || cores <= 4 ? 'LOW' : 'MEDIUM'
+  return DEFAULT_LEVEL
 }
 
 const initialLevel = readSaved() || detectLevel()
