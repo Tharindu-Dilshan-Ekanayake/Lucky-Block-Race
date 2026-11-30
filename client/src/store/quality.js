@@ -17,6 +17,11 @@ export const PRESETS = {
     /** No realtime shadows on any preset: terrain shading is baked into the blocks. */
     shadows: 'none',
     particles: false,
+    /**
+     * The soft dark edge over the screen: a full-screen layer the browser blends over
+     * the game every frame, so off on LOW (no screen effects there).
+     */
+    vignette: false,
     /** Sparkles over lucky blocks. */
     sparkles: false,
     viewDistance: 130,
@@ -46,6 +51,7 @@ export const PRESETS = {
     antialias: true,
     shadows: 'none',
     particles: true,
+    vignette: true,
     sparkles: true,
     viewDistance: 180,
     fogNear: 70,
@@ -65,6 +71,7 @@ export const PRESETS = {
     antialias: true,
     shadows: 'none',
     particles: true,
+    vignette: true,
     sparkles: true,
     viewDistance: 240,
     fogNear: 100,
@@ -140,6 +147,12 @@ export const useQuality = create((set, get) => ({
   rebuild: 0,
   /** Index into RENDER_SCALES: how far resolution has been dropped to keep FPS up. */
   renderStep: 0,
+  /**
+   * A phone that stays under budget even at the lowest resolution draws a steady 30
+   * frames a second (GameScene's frame cap) - smoother than a rate jumping about. Kept
+   * for the session once set.
+   */
+  steady30: false,
 
   setLevel: (level, manual = true) => {
     if (!QUALITY_LEVELS.includes(level)) return
@@ -165,7 +178,7 @@ export const useQuality = create((set, get) => ({
    * renders at a lower resolution instead, a step at a time.
    */
   degrade: () => {
-    const { level, manual, renderStep } = get()
+    const { level, manual, renderStep, isMobile, steady30 } = get()
     const index = QUALITY_LEVELS.indexOf(level)
     if (!manual && index > 0) {
       const next = QUALITY_LEVELS[index - 1]
@@ -176,10 +189,19 @@ export const useQuality = create((set, get) => ({
     if (renderStep + 1 < RENDER_SCALES.length) {
       console.info(`[quality] FPS under budget, rendering at ${RENDER_SCALES[renderStep + 1] * 100}%`)
       set({ renderStep: renderStep + 1 })
+      return
+    }
+    if (isMobile && !steady30) {
+      console.info('[quality] FPS still under budget at the lowest resolution: a steady 30 FPS')
+      set({ steady30: true })
     }
   },
 
-  /** Called when FPS has plenty of headroom again: resolution comes back a step. */
+  /**
+   * Called when FPS has plenty of headroom again: resolution comes back a step. (A steady
+   * 30, once a phone needed it, stays for the session: at 30 there's no telling whether
+   * 60 would hold, and see-sawing between them is worse than either.)
+   */
   recover: () => {
     const { renderStep } = get()
     if (renderStep > 0) set({ renderStep: renderStep - 1 })

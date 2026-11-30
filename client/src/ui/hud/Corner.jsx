@@ -1,10 +1,11 @@
 import { useState } from 'react'
 
-import { CAPES, levelXp, QUICK_CHAT, SWORD_SKINS, TEAMS } from '@shared/balance'
+import { levelXp, QUICK_CHAT, SWORD_SKINS, TEAMS, TITLES } from '@shared/balance'
 
 import { exitPointerLock } from '../../game/input'
 import { actions } from '../../net/actions'
 import { useBloxity } from '../../bloxity/BloxityContext'
+import { canFullscreen, toggleFullscreen, useFullscreen } from '../../bloxity/fullscreen'
 import { useGame } from '../../store/game'
 import { u } from '../format'
 import GameIcon from '../GameIcon'
@@ -24,6 +25,7 @@ export function NameTag() {
   const xpUntil = useGame((s) => s.profile.boosts?.xpUntil || 0)
   const [seenAt] = useState(() => Date.now())
   const xp = useGame((s) => s.profile.xp || 0)
+  const title = TITLES[useGame((s) => s.profile.title)]
   const need = levelXp(level)
   const name = identity?.displayName || identity?.username || profileName || 'Guest'
   const pfp = identity?.pfp
@@ -42,6 +44,12 @@ export function NameTag() {
         <span className="txt-o" style={{ fontSize: u(19), fontWeight: 700, maxWidth: u(220), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {vip ? `👑 ${name}` : name}
         </span>
+        {/* The title you wear (everyone else sees it under your name). */}
+        {title && (
+          <span className="txt-o" style={{ fontSize: u(13), fontWeight: 700, color: title.color }}>
+            {title.name}
+          </span>
+        )}
         <span className="txt-o" style={{ fontSize: u(14) }}>
           <span style={{ color: '#ffd23b' }}>👑 {wins}</span> <span style={{ color: '#ff8a8a', marginLeft: u(8) }}>⚔ {kills}</span>
         </span>
@@ -54,7 +62,7 @@ export function NameTag() {
               2x XP
             </span>
           )}
-          <div style={{ width: u(110), height: u(8), borderRadius: u(4), background: 'rgba(0,0,0,0.45)', overflow: 'hidden' }}>
+          <div style={{ width: u(110), height: u(8), background: 'rgba(0,0,0,0.45)', overflow: 'hidden' }}>
             <div key={level} className="xp-fill" style={{ width: `${Math.min(100, (xp / need) * 100)}%`, height: '100%', background: 'linear-gradient(90deg, #7cf0ff, #5f8bff)' }} />
           </div>
         </div>
@@ -74,6 +82,7 @@ export function TopRight() {
       <NameTag />
       <div className="tr-buttons relative flex" style={{ gap: u(10) }}>
         <QuickChat />
+        <FullscreenButton />
         <SettingsButton />
       </div>
       <KillFeed />
@@ -121,6 +130,23 @@ export function QuickChat() {
   )
 }
 
+/** Fullscreen on and off (also the F key); hidden where the device can't. */
+export function FullscreenButton() {
+  const on = useFullscreen()
+  if (!canFullscreen()) return null
+  return (
+    <Button
+      className="pointer-events-auto flex items-center justify-center"
+      color="#4b5563"
+      title={on ? 'Leave fullscreen (F)' : 'Fullscreen (F)'}
+      style={{ width: u(52), height: u(52), padding: 0 }}
+      onClick={toggleFullscreen}
+    >
+      <GameIcon name={on ? 'shrink' : 'expand'} size={26} />
+    </Button>
+  )
+}
+
 /** The settings button, under your name tag, in the lobby and in a round alike. */
 export function SettingsButton() {
   const open = useGame((s) => s.openPanel)
@@ -164,7 +190,7 @@ export function LevelUpBanner() {
       </span>
       {won && (
         <span className="txt-o" style={{ fontSize: u(17), color: '#e6c7ff' }}>
-          Free {won.kind}: {(won.kind === 'cape' ? CAPES : SWORD_SKINS)[won.id]?.name || won.id}
+          Free sword skin: {SWORD_SKINS[won.id]?.name || won.id}
           {won.duplicate ? ` (duplicate, +$${won.refund})` : ''}
         </span>
       )}
@@ -175,7 +201,7 @@ export function LevelUpBanner() {
 export function KillFeed() {
   const feed = useGame((s) => s.feed)
   if (!feed.length) return null
-  const how = { melee: '⚔', arrow: '➶', snowball: '❄', tnt: '✹', lava: '🔥', void: '↓', burn: '🔥', lightning: 'ϟ', left: '⇥', pearl: '✦' }
+  const how = { melee: '⚔', arrow: '➶', snowball: '❄', tnt: '✹', lava: '🔥', void: '↓', burn: '🔥', lightning: 'ϟ', left: '⇥', pearl: '✦', zone: '◎', brute: '☗', spider: '✱' }
   return (
     <div className="tr-feed flex flex-col items-end" style={{ gap: u(4) }}>
       {feed.map((f) => (

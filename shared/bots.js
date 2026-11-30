@@ -1,13 +1,14 @@
-import { ATTACK_COOLDOWN_MS, BOT_LEVELS, breakSeconds, ITEMS, PROJECTILES } from './balance.js'
-import { CENTER } from './maps.js'
+import { ATTACK_COOLDOWN_MS, BOT_LEVELS, breakSeconds, ITEMS, PROJECTILES, zoneRadiusAt } from './balance.js'
+import { ARENA, ARENA_R, LANE_END, laneAt, laneMidX, PLAZA_Z1, sameLane } from './maps.js'
 import { stepBody } from './physics.js'
 import { BLOCKS, isLucky, raycastVoxels, isSolidBlock } from './voxel.js'
 
 /**
- * Bots that fill empty islands. They play by the same rules as people - the same
+ * Bots that fill empty lanes. They play by the same rules as people - the same
  * physics, reach, hotbar and cooldowns, through the same host functions - only their
- * "input" comes from here: open your lucky blocks, bridge to the middle, fight whoever
- * comes close, drink what you find, pillar up when the lava gets near.
+ * "input" comes from here: race down your lane opening lucky blocks (and fighting off
+ * the mobs that come out), wait on the plaza, then fight whoever comes close in the
+ * arena, drinking what you find.
  *
  * They are tuned to be beatable: slower to react, they miss sometimes, and hit a
  * little softer (host.melee).
@@ -49,7 +50,47 @@ export function createBrain(random, level = 'normal') {
 }
 
 const findSlot = (ent, test) => ent.inv.findIndex((s) => s && test(ITEMS[s.id], s))
-const blockCount = (ent) => ent.inv.reduce((n, s) => n + (s && ITEMS[s.id].kind === 'block' ? s.n : 0), 0)
+const blockCount = (ent) => [...ent.inv, ...(ent.bag || [])].reduce((n, s) => n + (s && ITEMS[s.id].kind === 'block' ? s.n : 0), 0)
+const swordDmg = (s) => (s && ITEMS[s.id].kind === 'sword' ? ITEMS[s.id].dmg : 0)
+
+/** Brings blocks, and a better sword, from the bag into the hotbar when it needs them. */
+function tidyHotbar(host, ent) {
+  const bag = ent.bag || []
+  const free = () => {
+    const empty = ent.inv.findIndex((s) => !s)
+    return empty >= 0 ? empty : ent.inv.length - 1
+  }
+  if (findSlot(ent, (item) => item.kind === 'block') < 0) {
+    const i = bag.findIndex((s) => s && ITEMS[s.id].kind === 'block')
+    if (i >= 0) host.invMove(ent, ent.inv.length + i, free())
+  }
+  const best = Math.max(0, ...ent.inv.map(swordDmg))
+  const i = bag.findIndex((s) => swordDmg(s) > best)
+  if (i >= 0) host.invMove(ent, ent.inv.length + i, free())
+}
+
+/**
+ * Cover against `enemy`: a wall three wide and two high, two steps toward them, bottom
+ * row first - so it goes up a block at a time.
+ */
+function planWall(b, enemy) {
+  const dx = enemy.x - b.x
+  const dz = enemy.z - b.z
+  const len = Math.hypot(dx, dz) || 1
+  const fx = dx / len
+  const fz = dz / len
+  const cx = b.x + fx * 2
+  const cz = b.z + fz * 2
+  const fy = Math.floor(b.y + 0.01)
+  const cells = []
+  for (const h of [0, 1]) {
+    for (const k of [0, -1, 1]) {
+      const cell = { x: Math.floor(cx - fz * k), y: fy + h, z: Math.floor(cz + fx * k) }
+      if (!cells.some((c) => c.x === cell.x && c.y === cell.y && c.z === cell.z)) cells.push(cell)
+    }
+  }
+  return cells
+}
 
 function bestWeaponSlot(ent) {
   let best = -1
@@ -156,13 +197,21 @@ function decide(host, ent, now) {
   const brain = ent.brain
   const w = m.world
   const b = ent.body
+  const stage = m.stage
+  const battle = stage === 'battle'
 
-  // Use what's useful right away: potions, hearts; heal when hurt.
+  // In the arena cages: wait.
+  if (stage === 'arena') {
+    brain.goal = 'idle'
+    return
+  }
+
+  // Use what's useful right away: hearts, potions (saved for the battle); heal when hurt.
   for (let i = 0; i < ent.inv.length; i += 1) {
     const s = ent.inv[i]
     const item = s && ITEMS[s.id]
     if (!item) continue
-    if ((item.kind === 'potion' && item.effect) || item.kind === 'heart') {
+    if ((battle && item.kind === 'potion' && item.effect) || item.kind === 'heart') {
       host.useItem(ent, i, [0, 0, 0])
       return
     }
@@ -172,8 +221,34 @@ function decide(host, ent, now) {
     }
   }
 
+  // The closing zone: get back inside it before anything else.
+  if (battle && now >= m.zoneStart) {
+    const r = zoneRadiusAt(m, now)
+    if (Math.hypot(b.x - ARENA.x, b.z - ARENA.z) > r - 2.5) {
+      brain.goal = 'bridge'
+      brain.target = { x: ARENA.x, z: ARENA.z }
+      return
+    }
+  }
+
+  // The battle: blocks from the bag to the hotbar, and a wall or a tower now and then.
+  if (battle) {
+    tidyHotbar(host, ent)
+    if (brain.goal === 'build' && brain.plan?.length) return
+    if (brain.goal === 'pillar' && brain.pillarTop && b.y < brain.pillarTop) return
+  }
+
+  // A Brute after us (or right by us) in our lane: turn and fight it.
+  for (const mob of m.mobs) {
+    if ((mob.target === ent.eid || Math.hypot(mob.x - b.x, mob.z - b.z) < 5) && sameLane(b.x, b.z, mob.x, mob.z)) {
+      brain.goal = 'mob'
+      brain.target = mob.id
+      return
+    }
+  }
+
   const blocks = blockCount(ent)
-  // Lava coming: build up.
+  // The sea coming up to us (never on the course): build up.
   if (b.y < m.lavaY + 2.5 && blocks > 0) {
     brain.goal = 'pillar'
     return
@@ -181,15 +256,32 @@ function decide(host, ent, now) {
   // Still running away: keep running.
   if (brain.goal === 'retreat' && now < brain.retreatUntil && host.ents.get(brain.target)?.alive) return
 
-  // Someone close: fight (or shoot) them.
+  // Someone close: fight (or shoot) them - in the battle; nobody fights before it.
   let enemy = null
   let enemyDist = Infinity
   for (const e of host.ents.values()) {
-    if (e === ent || e.zone !== 'match' || !e.alive || e.team === ent.team) continue
+    if (!battle || e === ent || e.zone !== 'match' || !e.alive || e.team === ent.team || !sameLane(b.x, b.z, e.x, e.z)) continue
     const d = Math.hypot(e.x - b.x, e.z - b.z)
     if (d < enemyDist && Math.abs(e.y - b.y) < 6) {
       enemy = e
       enemyDist = d
+    }
+  }
+  // Building: badly hurt with them coming, put up a tower to get away; with blocks to
+  // spare and someone at a distance, a wall of cover between us. Not too often.
+  const spare = blockCount(ent)
+  if (battle && enemy && now > (brain.buildReadyAt || 0)) {
+    if (spare >= 4 && ent.hp <= ent.maxHp * 0.35 && enemyDist < 7) {
+      brain.goal = 'pillar'
+      brain.pillarTop = Math.floor(b.y) + 3
+      brain.buildReadyAt = now + 20_000
+      return
+    }
+    if (spare >= 6 && enemyDist > 5 && enemyDist < 16 && brain.random() < 0.35) {
+      brain.goal = 'build'
+      brain.plan = planWall(b, enemy)
+      brain.buildReadyAt = now + 14_000 + brain.random() * 10_000
+      return
     }
   }
   // Badly hurt, losing, with them right there: back off for a moment.
@@ -206,7 +298,7 @@ function decide(host, ent, now) {
   let foeScore = Infinity
   const range = 11 * brain.aggression
   for (const e of host.ents.values()) {
-    if (e === ent || e.zone !== 'match' || !e.alive || e.team === ent.team) continue
+    if (!battle || e === ent || e.zone !== 'match' || !e.alive || e.team === ent.team || !sameLane(b.x, b.z, e.x, e.z)) continue
     const d = Math.hypot(e.x - b.x, e.z - b.z)
     if (d >= range || Math.abs(e.y - b.y) >= 2.5) continue
     const score = d + (e.hp / (e.maxHp || 20)) * 3 - (e.eid === brain.target ? 2 : 0)
@@ -236,10 +328,12 @@ function decide(host, ent, now) {
     }
   }
 
-  // A lucky block we can walk to.
+  // A lucky block we can walk to, in the lane we're running (never back up another one).
   let best = null
   let bestD = Infinity
+  const myLane = laneAt(b.x, b.z)
   for (const l of m.lucky) {
+    if (l.lane !== myLane) continue
     if (!isLucky(w.get(l.x, l.y, l.z))) continue
     const d = Math.hypot(l.x + 0.5 - b.x, l.z + 0.5 - b.z)
     if (d < bestD && Math.abs(l.y - b.y) < 2.5 && d < 40 && walkable(w, b.x, b.y, b.z, l.x + 0.5, l.z + 0.5)) {
@@ -253,17 +347,27 @@ function decide(host, ent, now) {
     return
   }
 
-  // Head for the middle, or for whoever is left - with enough blocks to get there.
-  const onMiddle = Math.hypot(b.x - CENTER.x, b.z - CENTER.z) < 10
-  const dest = !onMiddle ? { x: CENTER.x + 0.5, z: CENTER.z + 0.5 } : enemy ? { x: enemy.x, z: enemy.z } : null
+  // Racing: down your lane to the portal. Through it: wait on the plaza for the fight.
+  // In the battle: whoever is left (or back into the arena, bridging if need be).
+  const lane = myLane
+  if (!battle && lane < 0) {
+    brain.goal = 'idle'
+    return
+  }
+  const inArena = Math.hypot(b.x - ARENA.x, b.z - ARENA.z) < ARENA_R - 1
+  let dest = null
+  if (lane >= 0) dest = { x: laneMidX(lane), z: LANE_END + 3 }
+  else if (!inArena && b.z < PLAZA_Z1 && Math.abs(b.x - ARENA.x) > 2) dest = { x: ARENA.x, z: PLAZA_Z1 - 1.5 }
+  else if (!inArena) dest = { x: ARENA.x, z: ARENA.z }
+  else if (enemy) dest = { x: enemy.x, z: enemy.z }
   if (dest) {
     const need = gapCells(w, b.x, b.y, b.z, dest.x, dest.z)
-    if (need === 0 && enemy && onMiddle) {
+    if (need === 0 && enemy && inArena) {
       brain.goal = 'fight'
       brain.target = enemy.eid
       return
     }
-    if (blocks >= need + 2 || (brain.goal === 'bridge' && blocks > 0)) {
+    if (need === 0 || blocks >= need + 2 || (brain.goal === 'bridge' && blocks > 0)) {
       brain.goal = 'bridge'
       brain.target = dest
       return
@@ -433,6 +537,48 @@ export function thinkBot(host, ent, dt, now) {
       }
       break
     }
+    case 'idle':
+      break
+    case 'build': {
+      // One block at a time, a swing each, facing where it goes.
+      const plan = brain.plan || []
+      const slot = findSlot(ent, (item) => item.kind === 'block')
+      if (!plan.length || slot < 0) {
+        brain.plan = null
+        brain.thinkAt = 0
+        break
+      }
+      const cell = plan[0]
+      face = { dx: cell.x + 0.5 - b.x, dz: cell.z + 0.5 - b.z }
+      if (now > brain.placeAt) {
+        plan.shift()
+        if (host.canEdit(cell.x, cell.z) && host.canPlaceAt(cell.x, cell.y, cell.z) && host.inReach(ent, cell.x, cell.y, cell.z)) {
+          if (ent.sel !== slot) {
+            ent.sel = slot
+            ent.dirty = true
+          }
+          host.placeBlock(ent, cell.x, cell.y, cell.z)
+          brain.placeAt = now + 260 + brain.random() * 120
+        }
+      }
+      break
+    }
+    case 'mob': {
+      const mob = m.mobs.find((mb) => mb.id === brain.target)
+      if (!mob) {
+        brain.thinkAt = 0
+        break
+      }
+      const weapon = bestWeaponSlot(ent)
+      if (weapon >= 0 && ent.sel !== weapon) {
+        ent.sel = weapon
+        ent.dirty = true
+      }
+      const d = moveTo(mob.x, mob.z, 1.8)
+      const wait = (ATTACK_COOLDOWN_MS + (1 - brain.skill) * 500) * brain.reaction
+      if (d < 2.8 && now - ent.lastAttackAt > wait) host.hitMob(ent, mob)
+      break
+    }
     case 'bridge': {
       const t = brain.target
       if (!t) {
@@ -457,19 +603,23 @@ export function thinkBot(host, ent, dt, now) {
         const bz = Math.floor(b.z)
         if (host.canPlaceAt(bx, brain.pillarY, bz) && host.placeBlock(ent, bx, brain.pillarY, bz)) brain.placeAt = now + 150
       }
-      if (b.y > m.lavaY + 5) brain.thinkAt = 0
+      if (b.y > (brain.pillarTop ?? m.lavaY + 5)) {
+        brain.pillarTop = null
+        brain.thinkAt = 0
+      }
       break
     }
     default:
       if (brain.wander) moveTo(brain.wander.x, brain.wander.z, 0.6)
   }
 
-  // Edge safety: never walk off into the lava - unless bridging, which builds the floor first.
+  // Edge safety: never walk off into the sea - unless bridging, which builds the floor first.
   if (input.moveX || input.moveZ) {
     const ax = b.x + input.moveX * 0.6
     const az = b.z + input.moveZ * 0.6
     const fy = Math.floor(b.y + 0.01) - 1
-    const ground = w.isSolid(ax, fy, az) || w.isSolid(ax, fy - 1, az) || w.isSolid(ax, fy + 1, az)
+    // A drop of a block or two (off a pillar, a hurdle) is fine: there's no fall damage.
+    const ground = w.isSolid(ax, fy, az) || w.isSolid(ax, fy - 1, az) || w.isSolid(ax, fy - 2, az) || w.isSolid(ax, fy + 1, az)
     if (!ground && b.onGround) {
       const slot = findSlot(ent, (item) => item.kind === 'block')
       if ((brain.goal === 'bridge' || brain.goal === 'fight') && slot >= 0) {

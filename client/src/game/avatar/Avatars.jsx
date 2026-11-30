@@ -1,23 +1,23 @@
 import { useFrame } from '@react-three/fiber'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BoxGeometry, Mesh, MeshLambertMaterial, Vector3 } from 'three'
+import { Mesh, Vector3 } from 'three'
 
-import { LOBBY_SWORD } from '@shared/balance'
+import { FUN, LOBBY_SWORD } from '@shared/balance'
 
 import { useBloxity } from '../../bloxity/BloxityContext'
 import ErrorBoundary from '../../ui/ErrorBoundary'
-import { getGame, useGame } from '../../store/game'
+import { getGame } from '../../store/game'
 import { getQuality } from '../../store/quality'
-import { capeUV, getCapeAtlas } from '../art/capes'
 import { itemModel } from '../art/items'
 import { runtime } from '../runtime'
 import BloxityAvatar from './BloxityAvatar'
 import { avatarShown } from './state'
+import { HURT_MS, SWING_MS } from './avatarPose'
 
 /**
  * Everyone as their Bloxity avatar: you (seen in third person and in the lobby) and
  * every other player, dressed as their account is - bots wear the base body. Each
- * carries the item in their hand and their cape. Until an avatar has loaded (or if it
+ * carries the item in their hand. Until an avatar has loaded (or if it
  * can't), the blocky stand-in in Characters.jsx shows instead.
  *
  * Which avatars exist is decided four times a second (React state, never from the frame
@@ -37,7 +37,8 @@ export default function Avatars() {
     const refresh = () => {
       const q = getQuality()
       const slotsFree = Math.max(0, q.avatarCount - 1)
-      const b = runtime.player.body
+      // Nearest to where you look from: your body, or the camera while watching.
+      const b = runtime.zone === 'spec' ? runtime.view : runtime.player.body
       // Real players before bots, then nearest first; bots only where the preset allows.
       const ranked = [...runtime.remotes.values()]
         .map((r) => ({ r, d: Math.hypot(r.x - b.x, r.z - b.z) }))
@@ -55,9 +56,9 @@ export default function Avatars() {
       members = next
       const list = ranked
         .filter(({ r }) => next.has(r.eid))
-        .map(({ r }) => ({ key: `e${r.eid}`, eid: r.eid, lookKey: r.lookKey || '', cape: r.cape || 'none' }))
+        .map(({ r }) => ({ key: `e${r.eid}`, eid: r.eid, lookKey: r.lookKey || '' }))
         .sort((a, c) => a.eid - c.eid)
-      const key = list.map((s) => `${s.key}:${s.lookKey}:${s.cape}`).join('|')
+      const key = list.map((s) => `${s.key}:${s.lookKey}`).join('|')
       if (key !== lastKey) {
         lastKey = key
         setSlots(list)
@@ -72,7 +73,7 @@ export default function Avatars() {
     <>
       <SelfAvatar />
       {slots.map((s) => (
-        <RemoteAvatar key={`${s.key}:${s.lookKey}`} eid={s.eid} lookKey={s.lookKey} capeId={s.cape} />
+        <RemoteAvatar key={`${s.key}:${s.lookKey}`} eid={s.eid} lookKey={s.lookKey} />
       ))}
     </>
   )
@@ -80,11 +81,10 @@ export default function Avatars() {
 
 function SelfAvatar() {
   const { avatar, proportions } = useBloxity()
-  const capeId = useGame((s) => s.profile.cape)
-  return <AvatarSlot id="self" equipped={avatar} proportions={proportions} capeId={capeId} local />
+  return <AvatarSlot id="self" equipped={avatar} proportions={proportions} local />
 }
 
-function RemoteAvatar({ eid, lookKey, capeId }) {
+function RemoteAvatar({ eid, lookKey }) {
   const look = useMemo(() => {
     try {
       return lookKey ? JSON.parse(lookKey) : null
@@ -92,28 +92,19 @@ function RemoteAvatar({ eid, lookKey, capeId }) {
       return null
     }
   }, [lookKey])
-  return <AvatarSlot id={eid} equipped={look?.equipped || null} proportions={look?.proportions || null} capeId={capeId} />
+  return <AvatarSlot id={eid} equipped={look?.equipped || null} proportions={look?.proportions || null} />
 }
 
-/** A thin box with its big faces showing one cell of the cape atlas, hanging from its top. */
-function capeGeometry(id) {
-  const geo = new BoxGeometry(0.56, 0.86, 0.035)
-  geo.translate(0, -0.43, 0)
-  const [u0, v0, du, dv] = capeUV(id)
-  const uv = geo.attributes.uv
-  for (let i = 0; i < uv.count; i += 1) uv.setXY(i, u0 + uv.getX(i) * du, v0 + uv.getY(i) * dv)
-  return geo
-}
-const capeMaterial = new MeshLambertMaterial()
 const _dir = new Vector3()
 
-function AvatarSlot({ id, equipped, proportions, capeId, local = false }) {
+function AvatarSlot({ id, equipped, proportions, local = false }) {
   const outer = useRef(null)
   const hand = useRef(null)
-  const back = useRef(null)
-  const motion = useRef({ walkPhase: 0, speed: 0, anim: 0, swing: 0, holding: false, pitch: 0, time: 0 })
+  const motion = useRef({ walkPhase: 0, speed: 0, anim: 0, swingT: -1, hurt: 0, holding: false, pitch: 0, time: 0, seed: (Number(id) || 7) * 1.37 })
   /** Whether the body is posed this frame (see the frame loop). */
   const active = useRef(true)
+  /** Current size (giant mode grows it, smoothly). */
+  const giant = useRef(1)
   const frame = useRef(0)
   const [ready, setReady] = useState(false)
   const itemMesh = useMemo(() => {
@@ -121,29 +112,16 @@ function AvatarSlot({ id, equipped, proportions, capeId, local = false }) {
     m.visible = false
     return m
   }, [])
-  const hasCape = Boolean(capeId && capeId !== 'none')
-  const cape = useMemo(() => {
-    const c = new Mesh(hasCape ? capeGeometry(capeId) : undefined, capeMaterial)
-    c.visible = hasCape
-    return c
-  }, [capeId, hasCape])
   /** Your own body's state each frame (reused; nothing allocated in the loop). */
-  const selfSrc = useMemo(() => ({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0, anim: 0, speed: 0, walkPhase: 0, swingAt: 0 }), [])
+  const selfSrc = useMemo(() => ({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0, anim: 0, speed: 0, walkPhase: 0, swingAt: 0, hurtAt: 0, giantUntil: 0 }), [])
 
   const onReady = useCallback(() => {
     setReady(true)
     avatarShown.add(id)
   }, [id])
   useEffect(() => () => avatarShown.delete(id), [id])
-  useEffect(() => () => cape.geometry?.dispose(), [cape])
-  useEffect(() => {
-    if (!capeMaterial.map) {
-      capeMaterial.map = getCapeAtlas()
-      capeMaterial.needsUpdate = true
-    }
-  }, [])
 
-  useFrame(({ camera }) => {
+  useFrame(({ camera }, rawDt) => {
     const g = outer.current
     if (!g) return
     const now = performance.now()
@@ -164,6 +142,8 @@ function AvatarSlot({ id, equipped, proportions, capeId, local = false }) {
       src.speed = p.speed
       src.walkPhase = p.walkPhase
       src.swingAt = runtime.swingAt
+      src.hurtAt = runtime.hurtAt
+      src.giantUntil = runtime.giantUntil
       held = runtime.zone === 'match' ? runtime.me.inv?.[runtime.me.sel]?.id || 'fist' : runtime.zone === 'lobby' ? LOBBY_SWORD : 'fist'
       sword = getGame().profile.sword
     } else {
@@ -192,7 +172,8 @@ function AvatarSlot({ id, equipped, proportions, capeId, local = false }) {
     // Near: every frame. Further: every other frame. Far: every third (LOW poses fewer).
     const q = getQuality()
     const every = dist < q.avatarPoseFull ? 1 : dist < q.avatarPoseHalf ? 2 : 3
-    active.current = g.visible && !behind && frame.current % every === 0
+    // Just hit by you: frozen for a blink (hit-stop), then on with the knockback.
+    active.current = g.visible && !behind && frame.current % every === 0 && !(now < (src.hitStopUntil || 0))
     // Not posed this frame: three needn't walk its ~60 bones either (the pose and place
     // are exactly last frame's).
     g.matrixWorldAutoUpdate = active.current
@@ -200,14 +181,20 @@ function AvatarSlot({ id, equipped, proportions, capeId, local = false }) {
     g.position.set(src.x, src.y, src.z)
     // The rig faces +Z; the game's characters face -Z at yaw 0.
     g.rotation.y = src.yaw + Math.PI
+    // Giant mode (a lucky surprise): grows and shrinks back smoothly.
+    const grow = (src.giantUntil || 0) > now ? FUN.giantScale : 1
+    giant.current += (grow - giant.current) * Math.min(1, rawDt * 6)
+    g.scale.setScalar(giant.current)
     const m = motion.current
     m.walkPhase = src.walkPhase
     m.speed = src.speed
     m.anim = src.anim
     m.pitch = src.pitch
     m.time = now / 1000
-    const t = (now - src.swingAt) / 280
-    m.swing = t >= 0 && t < 1 ? Math.sin(t * Math.PI) : 0
+    const t = (now - (src.swingAt || 0)) / SWING_MS
+    m.swingT = t >= 0 && t < 1 ? t : -1
+    const h = (now - (src.hurtAt || 0)) / HURT_MS
+    m.hurt = h >= 0 && h < 1 ? 1 - h : 0
     m.holding = held !== 'fist'
 
     // The held item, handle in the palm, blade pointing ahead.
@@ -217,10 +204,11 @@ function AvatarSlot({ id, equipped, proportions, capeId, local = false }) {
         itemMesh.geometry = model.geometry
         itemMesh.material = model.material
       }
-      const size = model.block ? 0.28 : 0.72
+      // Big enough to read from across the arena.
+      const size = model.block ? 0.36 : 0.92
       itemMesh.scale.setScalar(size)
       if (model.block) {
-        itemMesh.position.set(0, -0.08, 0.1)
+        itemMesh.position.set(0, -0.1, 0.12)
         itemMesh.rotation.set(0, 0.6, 0)
       } else {
         // Sprites are drawn blade up-right: turned so that, with the arm hanging, the
@@ -233,25 +221,17 @@ function AvatarSlot({ id, equipped, proportions, capeId, local = false }) {
       itemMesh.visible = false
     }
 
-    // The cape lifts as they run.
-    if (hasCape) {
-      cape.position.set(0, -0.02, -0.2)
-      cape.rotation.x = 0.12 + Math.min(1.0, src.speed * 0.13) + (src.anim === 4 ? 0.3 : 0) + Math.sin(now / 300 + (Number(id) || 0)) * 0.04
-    }
   })
 
   return (
     <group ref={outer} visible={false}>
       <ErrorBoundary>
         <Suspense fallback={null}>
-          <BloxityAvatar equipped={equipped} proportions={proportions} motionRef={motion} handRef={hand} backRef={back} activeRef={active} onReady={onReady} local={local} />
+          <BloxityAvatar equipped={equipped} proportions={proportions} motionRef={motion} handRef={hand} activeRef={active} onReady={onReady} local={local} />
         </Suspense>
       </ErrorBoundary>
       <group ref={hand}>
         <primitive object={itemMesh} />
-      </group>
-      <group ref={back}>
-        <primitive object={cape} />
       </group>
     </group>
   )

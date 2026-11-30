@@ -3,7 +3,8 @@ import { GAME_SLUG, joinToken } from '../bloxity/identity'
 import { getSDK, safeCall, waitForSDK } from '../bloxity/sdk'
 
 import { runtime } from '../game/runtime'
-import { getGame } from '../store/game'
+import { getGame, useGame } from '../store/game'
+import { t } from '../ui/i18n'
 import { send, setTransport } from './actions'
 import { handleServerEvent } from './events'
 import { createLocalServer } from './localServer'
@@ -61,7 +62,7 @@ async function findDevServer() {
   for (const port of DEV_PORTS) candidates.push(`${window.location.protocol}//${window.location.hostname}:${port}`)
   for (const url of new Set(candidates)) {
     const health = await healthOf(url)
-    if (health?.ok && health.game === 'lucky-sky-brawl') return url
+    if (health?.ok && health.game === 'lucky-block-race') return url
   }
   return null
 }
@@ -312,10 +313,13 @@ function attachRoom(room, identity, Callbacks, endpoint, gen) {
 async function joinSpecificRoom(gen, identity, target, lobby, Client, Callbacks) {
   let endpoint = null
   let roomId = null
+  // Opened from a friend's invite link: say how that went once the game is on screen.
+  let fromInvite = false
   if (lobby.mode === 'rejoin' && lastRoom) {
     endpoint = rejoinEndpoint(lastRoom.endpoint)
     roomId = lastRoom.roomId
   } else if (launchRoomId && (lobby.mode === 'public' || lobby.mode === 'rejoin')) {
+    fromInvite = true
     roomId = launchRoomId
     if (target.kind === 'matchmaker') {
       // The SDK has run before any request to the matchmaker (it's loaded before the
@@ -329,16 +333,35 @@ async function joinSpecificRoom(gen, identity, target, lobby, Client, Callbacks)
     // Tried (or found gone/full): later connections matchmake normally.
     launchRoomId = null
   }
-  if (!endpoint || !roomId) return false
+  const missed = () => {
+    if (fromInvite) toastWhenPlaying(t("Your friend's server is full or closed - you're in a new one."), 'info')
+    return false
+  }
+  if (!endpoint || !roomId) return missed()
 
   const room = await tryJoinById(Client, endpoint, roomId, joinOptions(identity))
   if (gen !== generation) {
     room?.leave(true)
     return true
   }
-  if (!room) return false
+  if (!room) return missed()
   attachRoom(room, identity, Callbacks, endpoint, gen)
+  if (fromInvite) toastWhenPlaying(t("You joined your friend's server!"), 'success')
   return true
+}
+
+/** A toast once the game is on screen (one shown while it loads would time out unseen). */
+function toastWhenPlaying(text, kind) {
+  const show = () => getGame().showToast(text, kind)
+  if (getGame().playable) {
+    show()
+    return
+  }
+  const off = useGame.subscribe((s) => {
+    if (!s.playable) return
+    off()
+    setTimeout(show, 800)
+  })
 }
 
 /**

@@ -18,13 +18,18 @@ const AUTOSAVE_MS = 30_000
 const SIM_HZ = GameHost.SIM_HZ
 /** Close code used when the same player joins somewhere else (4000-4010 are Colyseus's own). */
 const DUPLICATE_LOGIN = 4100
+/**
+ * On a deploy or scale-in Legion sends SIGTERM and waits up to 10 minutes: a round being
+ * played is let finish for at most this long (a whole round is about 6 minutes).
+ */
+const DRAIN_MAX_MS = 8 * 60_000
 /** Names this server process in save ownership; Legion sets POD_NAME per pod. */
 const POD = process.env.POD_NAME || `local-${process.pid}`
 /** Least time between two 'gemsCheck's from one player (each is a database query). */
 const GEMS_CHECK_MS = 2000
 
 /** Round messages the host handles; everything else is a lobby/profile action. */
-const HOST_MESSAGES = new Set(['tut', 'pos', 'sel', 'dig', 'break', 'place', 'attack', 'use', 'swing', 'vote', 'afk', 'spectate', 'lobby', 'look', 'qc', 'voteMap', 'voteBots', 'joinRound'])
+const HOST_MESSAGES = new Set(['tut', 'pos', 'sel', 'dig', 'break', 'place', 'attack', 'use', 'swing', 'vote', 'afk', 'spectate', 'lobby', 'look', 'qc', 'voteMap', 'voteBots', 'joinRound', 'invMove'])
 /** Profile actions the session handles. */
 const SESSION_MESSAGES = new Set(['openCase', 'equip', 'claimDaily', 'welcomeGift', 'tutorialDone'])
 
@@ -69,6 +74,12 @@ export class GameRoom extends Room {
         const member = this.members.get(sid)
         if (!member || member.kicked) return
         member.session.awardRound(result)
+        this.syncPlayer(sid)
+      },
+      onStar: (sid, n, max) => {
+        const member = this.members.get(sid)
+        if (!member || member.kicked) return
+        member.session.awardStar(n, max)
         this.syncPlayer(sid)
       },
     })
@@ -174,7 +185,19 @@ export class GameRoom extends Room {
     this.updateListing()
   }
 
+  /**
+   * The server is going away (a deploy, or Legion scaling in). Colyseus has locked the room,
+   * so nobody new comes in. A round being played is let finish - nobody loses a round to
+   * an update - and no new one starts; then everyone is saved and let go, and their game
+   * rejoins through the matchmaker, which seats them on a fresh pod.
+   */
   async onBeforeShutdown() {
+    this.host.draining = true
+    if (this.host.roundOn() && this.clients.length) {
+      this.broadcast('toast', { text: 'Server update: this round finishes, then you move to a fresh server', kind: 'info' })
+      const until = Date.now() + DRAIN_MAX_MS
+      while (Date.now() < until && this.clients.length && this.host.roundOn()) await new Promise((resolve) => setTimeout(resolve, 1000))
+    }
     await this.saveAll()
     super.onBeforeShutdown()
   }

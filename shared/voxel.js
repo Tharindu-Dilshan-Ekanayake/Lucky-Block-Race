@@ -45,14 +45,54 @@ export const B = {
   WOOL_YELLOW: 34,
   WATER: 35,
   QUARTZ: 36,
+  // The race course: a floor and a rail colour per lane (rainbow order, lane 0 first).
+  LANE_RED: 37,
+  LANE_ORANGE: 38,
+  LANE_YELLOW: 39,
+  LANE_GREEN: 40,
+  LANE_CYAN: 41,
+  LANE_BLUE: 42,
+  LANE_PURPLE: 43,
+  LANE_PINK: 44,
+  RAIL_RED: 45,
+  RAIL_ORANGE: 46,
+  RAIL_YELLOW: 47,
+  RAIL_GREEN: 48,
+  RAIL_CYAN: 49,
+  RAIL_BLUE: 50,
+  RAIL_PURPLE: 51,
+  RAIL_PINK: 52,
+  CHECKER: 53,
+  PORTAL: 54,
+  BARRIER: 55,
+  // Race course features (and a lucky surprise).
+  JUMP_PAD: 56,
+  SPEED_STRIP: 57,
+  GEL: 58,
+  // The lobby village.
+  BLOSSOM: 59,
+  MUSHROOM: 60,
+  ROOF_RED: 61,
+  ROOF_TEAL: 62,
+  PLASTER: 63,
+  FLOWER_PINK: 64,
+  FLOWER_BLUE: 65,
+  FLOWER_WHITE: 66,
+  HAY: 67,
+  PUMPKIN: 68,
 }
+
+/** Lane colours in course order: the floor and rail block of each lane. */
+export const LANE_COLORS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink']
+export const LANE_FLOORS = LANE_COLORS.map((c) => B[`LANE_${c.toUpperCase()}`])
+export const LANE_RAILS = LANE_COLORS.map((c) => B[`RAIL_${c.toUpperCase()}`])
 
 /**
  * Per-block rules. `tex` is [top, side, bottom] tile names (the client paints them),
  * `hard` the seconds to break by hand (Infinity = unbreakable), `drop` the item a
  * broken block gives (null = nothing). `render`: 'solid' | 'cutout' (leaves, glass:
  * see-through pixels, still a full block) | 'cross' (flowers: two crossed quads, no
- * collision).
+ * collision). `ghost`: the crosshair goes straight through it (portals).
  */
 const def = (name, tex, hard, drop, extra = {}) => ({
   name,
@@ -102,9 +142,39 @@ BLOCKS[B.TALL_GRASS] = def('Tall Grass', 'tall_grass', 0, null, { solid: false, 
 BLOCKS[B.ORE] = def('Gem Ore', 'ore', 1.6, 'stone_bricks')
 BLOCKS[B.WATER] = def('Water', 'water', Infinity, null, { solid: false })
 BLOCKS[B.QUARTZ] = def('Quartz', ['quartz_top', 'quartz', 'quartz_top'], 0.9, 'stone_bricks')
+// The course itself can't be broken: no digging through your lane or into the next one.
+LANE_COLORS.forEach((c, i) => {
+  const name = c[0].toUpperCase() + c.slice(1)
+  BLOCKS[LANE_FLOORS[i]] = def(`${name} Lane`, `lane_${c}`, Infinity, null)
+  BLOCKS[LANE_RAILS[i]] = def(`${name} Rail`, `rail_${c}`, Infinity, null)
+})
+BLOCKS[B.CHECKER] = def('Checkpoint', 'checker', Infinity, null)
+BLOCKS[B.PORTAL] = def('Finish Portal', 'portal', Infinity, null, { solid: false, render: 'cutout', glow: true, ghost: true })
+/** Invisible wall above the lane rails: keeps everyone (and their reach) in their own lane. */
+BLOCKS[B.BARRIER] = { name: 'Barrier', tex: [null, null, null], hard: Infinity, drop: null, solid: true, render: 'none' }
+// Part of the course, so unbreakable like the lane floor. physics.js reads `pad`, `gel`, `speed`.
+/** Throws you high into the air (over the wall after it). */
+BLOCKS[B.JUMP_PAD] = def('Jump Pad', ['pad_top', 'stone_bricks', 'stone_bricks'], Infinity, null, { pad: true })
+/** You run faster on it. */
+BLOCKS[B.SPEED_STRIP] = def('Speed Strip', ['speed_top', 'stone', 'stone'], Infinity, null, { speed: 1.6 })
+/** Bounces you back up when you land on it hard. */
+BLOCKS[B.GEL] = def('Bounce Gel', 'gel', Infinity, null, { gel: true })
+// The lobby village's blocks (nobody can edit the lobby; they break like their look-alikes).
+BLOCKS[B.BLOSSOM] = def('Blossom Leaves', 'blossom', 0.2, null, { render: 'cutout' })
+BLOCKS[B.MUSHROOM] = def('Mushroom Cap', 'mushroom', 0.4, null)
+BLOCKS[B.ROOF_RED] = def('Red Roof Tiles', 'roof_red', 1, null)
+BLOCKS[B.ROOF_TEAL] = def('Teal Roof Tiles', 'roof_teal', 1, null)
+BLOCKS[B.PLASTER] = def('Plaster', 'plaster', 0.8, null)
+BLOCKS[B.FLOWER_PINK] = def('Pink Tulip', 'flower_pink', 0, null, { solid: false, render: 'cross' })
+BLOCKS[B.FLOWER_BLUE] = def('Cornflower', 'flower_blue', 0, null, { solid: false, render: 'cross' })
+BLOCKS[B.FLOWER_WHITE] = def('Daisy', 'flower_white', 0, null, { solid: false, render: 'cross' })
+BLOCKS[B.HAY] = def('Hay Bale', ['hay_top', 'hay_side', 'hay_top'], 0.5, null)
+BLOCKS[B.PUMPKIN] = def('Pumpkin', ['pumpkin_top', 'pumpkin_side', 'pumpkin_top'], 0.6, null)
 
 export const isSolidBlock = (id) => Boolean(BLOCKS[id]?.solid)
 export const isLucky = (id) => Boolean(BLOCKS[id]?.lucky)
+/** Does the crosshair stop at this block? Not at air or portals (barriers stop it, unseen). */
+export const stopsAim = (id) => id !== B.AIR && !BLOCKS[id]?.ghost
 
 /** A box of blocks, `sx` x `sy` x `sz`, one byte each; y is the slowest axis. */
 export class VoxelWorld {
@@ -113,6 +183,11 @@ export class VoxelWorld {
     this.sy = sy
     this.sz = sz
     this.data = data || new Uint8Array(sx * sy * sz)
+    /**
+     * The walking height (-1: none). Nothing ever looks up at the undersides of blocks
+     * at or below it, so the renderer leaves those faces out.
+     */
+    this.groundY = -1
   }
 
   inBounds(x, y, z) {
@@ -148,7 +223,9 @@ export class VoxelWorld {
   }
 
   clone() {
-    return new VoxelWorld(this.sx, this.sy, this.sz, this.data.slice())
+    const copy = new VoxelWorld(this.sx, this.sy, this.sz, this.data.slice())
+    copy.groundY = this.groundY
+    return copy
   }
 }
 

@@ -7,7 +7,7 @@ import { meshChunk } from './mesher'
  * step by the edits the main thread forwards (messages arrive in order, so a mesh
  * request always sees every edit sent before it).
  *
- * in:  { world: { version, sx, sy, sz, data } }      a whole new world
+ * in:  { world: { version, sx, sy, sz, data, groundY } }  a whole new world
  *      { edits: [x, y, z, id, ...] }                  block changes
  *      { mesh: { version, key, cx, cz, size, seq } }  build one chunk
  * out: { key, version, seq, solid, cutout }           geometry, typed arrays transferred
@@ -33,6 +33,7 @@ self.onmessage = (e) => {
   if (msg.world) {
     const w = msg.world
     world = new VoxelWorld(w.sx, w.sy, w.sz, w.data)
+    world.groundY = w.groundY ?? -1
     version = w.version
     return
   }

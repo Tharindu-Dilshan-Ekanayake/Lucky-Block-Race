@@ -43,8 +43,8 @@ export default function LoadingScreen({ done }) {
         </span>
       </div>
       <div className="flex flex-wrap justify-center" style={{ gap: u(18) }}>
-        <Fancy size={56} from="#fff7b0" to="#ffb21a" style={{ fontFamily: 'Silkscreen' }}>LUCKY</Fancy>
-        <Fancy size={56} from="#e6fbff" to="#3fb8ff" style={{ fontFamily: 'Silkscreen' }}>SKY BRAWL</Fancy>
+        <Fancy size={56} from="#fff7b0" to="#ffb21a" >LUCKY</Fancy>
+        <Fancy size={56} from="#e6fbff" to="#3fb8ff" >BLOCK RACE</Fancy>
       </div>
       <div className="mc-panel" style={{ width: u(360), height: u(26), padding: u(4) }}>
         <div style={{ width: `${pct}%`, height: '100%', background: '#7cff6b', transition: 'width 0.3s' }} />

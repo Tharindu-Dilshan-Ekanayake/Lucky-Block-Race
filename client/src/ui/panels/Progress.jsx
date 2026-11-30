@@ -1,10 +1,9 @@
 import { useState } from 'react'
 
-import { AD_REWARDS, CAPES, DAILY_REWARDS, GEM_GROUPS, GEM_PRODUCTS, LEVEL_CASE_EVERY, levelCash, levelXp, QUESTS, RARITIES, SWORD_SKINS } from '@shared/balance'
+import { AD_REWARDS, DAILY_REWARDS, GEM_GROUPS, GEM_PRODUCTS, LEVEL_CASE_EVERY, levelCash, levelXp, QUESTS, RARITIES, SWORD_SKINS } from '@shared/balance'
 import { dailyStatus } from '@shared/logic'
 
 import { buyGems, isRewardedAvailable, useGemsBalance, watchRewardedAd } from '../../bloxity/services'
-import { capePreview } from '../../game/art/capes'
 import { itemIcon } from '../../game/art/items'
 import { actions } from '../../net/actions'
 import { useGame } from '../../store/game'
@@ -19,7 +18,6 @@ function productState(p, profile, now) {
   const g = p.grant
   // A pack (cash and more) is never "owned"; a single exclusive is, once you have it.
   const single = !g.cash
-  if (g.cape) return { owned: single && profile.capes.includes(g.cape), picture: capePreview(g.cape), tall: true, rarity: CAPES[g.cape]?.gemOnly ? CAPES[g.cape].rarity : null }
   if (g.sword) return { owned: single && profile.swords.includes(g.sword), picture: itemIcon('diamond_sword', g.sword), rarity: SWORD_SKINS[g.sword]?.gemOnly ? SWORD_SKINS[g.sword].rarity : null }
   if (g.pass) return { owned: Boolean(profile.passes[g.pass]) }
   if (g.xpBoostMs) {
@@ -187,7 +185,7 @@ export function QuestsPanel() {
             </span>
             <span style={{ color: '#7cff6b' }}>{t('Next level: +${cash}', { cash: levelCash(level + 1) })}</span>
           </div>
-          <div style={{ height: u(16), borderRadius: u(8), background: 'rgba(0,0,0,0.45)', overflow: 'hidden' }}>
+          <div style={{ height: u(16), background: 'rgba(0,0,0,0.45)', overflow: 'hidden' }}>
             <div className="xp-fill" style={{ width: `${Math.min(100, (xp / need) * 100)}%`, height: '100%', background: 'linear-gradient(90deg, #7cf0ff, #5f8bff)' }} />
           </div>
           <span className="txt-o" style={{ fontSize: u(13), color: '#e6c7ff' }}>
@@ -208,7 +206,7 @@ export function QuestsPanel() {
               <span className="txt-o" style={{ fontSize: u(17), fontWeight: 700 }}>
                 {t(def.name)}
               </span>
-              <div style={{ height: u(10), borderRadius: u(5), background: 'rgba(0,0,0,0.45)', overflow: 'hidden' }}>
+              <div style={{ height: u(10), background: 'rgba(0,0,0,0.45)', overflow: 'hidden' }}>
                 <div className="xp-fill" style={{ width: `${(q.progress / def.goal) * 100}%`, height: '100%', background: q.done ? '#7cff6b' : 'linear-gradient(90deg, #ffd23b, #ff8a3c)' }} />
               </div>
             </div>

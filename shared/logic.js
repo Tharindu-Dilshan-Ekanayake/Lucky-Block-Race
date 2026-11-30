@@ -1,6 +1,5 @@
 import {
   AD_REWARDS,
-  CAPES,
   CASES,
   DAILY_REWARDS,
   DAY_MS,
@@ -14,7 +13,11 @@ import {
   QUESTS_PER_DAY,
   REWARDS,
   rollCase,
+  STARS,
   SWORD_SKINS,
+  TITLE_IDS,
+  TITLES,
+  TRAILS,
   XP,
 } from './balance.js'
 import { mulberry32 } from './rng.js'
@@ -37,10 +40,13 @@ export function createProfile(id, name) {
     wins: 0,
     kills: 0,
     games: 0,
-    capes: ['none'],
     swords: ['classic'],
-    cape: 'none',
     sword: 'classic',
+    /** Titles earned (TITLES ids) and the one worn under your name (null: none). */
+    titles: [],
+    title: null,
+    /** The trail you run with (a TRAILS id unlocked by your level; null: none). */
+    trail: null,
     passes: {},
     daily: { lastDay: -1, streak: 0 },
     adAt: {},
@@ -51,7 +57,7 @@ export function createProfile(id, name) {
     /** Timed boosts: `{ xpUntil }` (ms timestamps). */
     boosts: {},
     quests: { day: -1, list: [] },
-    stats: { playtime: 0, bestKills: 0, cashEarned: 0, casesOpened: 0 },
+    stats: { playtime: 0, bestKills: 0, cashEarned: 0, casesOpened: 0, bestRaceMs: 0, lucky: 0, mobs: 0, golds: 0, stars: 0 },
     createdAt: Date.now(),
     lastSeen: Date.now(),
   }
@@ -65,9 +71,10 @@ export function normalizeProfile(raw, id, name) {
   if (!raw || typeof raw !== 'object' || raw.version !== PROFILE_VERSION) return base
   const p = { ...base, ...raw, id, name: name || raw.name || base.name }
   for (const k of ['cash', 'wins', 'kills', 'games']) p[k] = isNum(p[k]) ? Math.max(0, Math.floor(p[k])) : 0
-  p.capes = [...new Set(['none', ...(Array.isArray(raw.capes) ? raw.capes.filter((c) => CAPES[c]) : [])])]
+  // Capes were removed from the game: old profiles drop them.
+  delete p.capes
+  delete p.cape
   p.swords = [...new Set(['classic', ...(Array.isArray(raw.swords) ? raw.swords.filter((s) => SWORD_SKINS[s]) : [])])]
-  if (!p.capes.includes(p.cape)) p.cape = 'none'
   if (!p.swords.includes(p.sword)) p.sword = 'classic'
   p.passes = raw.passes && typeof raw.passes === 'object' ? { ...raw.passes } : {}
   p.daily = { lastDay: isNum(raw.daily?.lastDay) ? raw.daily.lastDay : -1, streak: isNum(raw.daily?.streak) ? raw.daily.streak : 0 }
@@ -85,7 +92,37 @@ export function normalizeProfile(raw, id, name) {
   }
   p.stats = { ...base.stats, ...(raw.stats || {}) }
   for (const k of Object.keys(base.stats)) if (!isNum(p.stats[k])) p.stats[k] = 0
+  p.titles = Array.isArray(raw.titles) ? [...new Set(raw.titles.filter((id) => TITLES[id]))] : []
+  if (!p.titles.includes(p.title)) p.title = null
+  if (!trailUnlocked(p, p.trail)) p.trail = null
   return p
+}
+
+/** Can `profile` run with trail `id` (its level is high enough)? */
+export const trailUnlocked = (profile, id) => Boolean(TRAILS[id]) && profile.level >= TRAILS[id].level
+
+/**
+ * Adds every title `profile` has now earned and didn't have; returns their ids (for the
+ * "new title" moment). The first one earned is worn straight away.
+ */
+export function unlockTitles(profile) {
+  const fresh = TITLE_IDS.filter((id) => !profile.titles.includes(id) && TITLES[id].test(profile))
+  if (!fresh.length) return fresh
+  profile.titles.push(...fresh)
+  if (!profile.title) profile.title = fresh[0]
+  return fresh
+}
+
+/**
+ * A lucky star picked up in the lobby: its cash and XP (any level-ups it brings), counted
+ * towards the Star Collector title. The per-round limit is the host's to keep.
+ */
+export function applyStar(profile, rng = Math.random) {
+  profile.cash += STARS.cash
+  profile.stats.cashEarned += STARS.cash
+  profile.stats.stars += 1
+  const levelUps = addXp(profile, STARS.xp, rng)
+  return { cash: STARS.cash, xp: STARS.xp, levelUps, newTitles: unlockTitles(profile) }
 }
 
 /** Per-connection state the UI also reads. */
@@ -101,8 +138,8 @@ export function levelProgress(profile) {
 }
 
 /**
- * Adds XP and handles the level-ups it causes: cash each level, a free case (capes and
- * swords in turn) every fifth. Returns `[{ level, cash, case? }]`, one per level gained.
+ * Adds XP and handles the level-ups it causes: cash each level, a free Sword Case every
+ * fifth. Returns `[{ level, cash, case? }]`, one per level gained.
  */
 export function addXp(profile, xp, rng = Math.random) {
   const ups = []
@@ -113,8 +150,7 @@ export function addXp(profile, xp, rng = Math.random) {
     const up = { level: profile.level, cash: levelCash(profile.level) }
     profile.cash += up.cash
     if (profile.level % LEVEL_CASE_EVERY === 0) {
-      const caseId = (profile.level / LEVEL_CASE_EVERY) % 2 ? 'cape' : 'sword'
-      up.case = openCase(profile, caseId, rng, true)
+      up.case = openCase(profile, 'sword', rng, true)
     }
     ups.push(up)
   }
@@ -177,10 +213,11 @@ export function progressQuests(profile, stats, now) {
  * A finished round: cash, XP, quest progress and any level-ups, all applied to the
  * profile. `lucky` and `placed` are the lucky blocks broken and blocks placed.
  */
-export function applyRoundResult(profile, { kills = 0, placement = 99, win = false, lucky = 0, placed = 0 }, now = Date.now(), rng = Math.random) {
+export function applyRoundResult(profile, { kills = 0, placement = 99, win = false, lucky = 0, placed = 0, medal = null, raceMs = 0, mobs = 0 }, now = Date.now(), rng = Math.random) {
   let cash = REWARDS.play + kills * REWARDS.kill
   if (win) cash += REWARDS.win
   cash += REWARDS.placement[placement - 1] || 0
+  cash += REWARDS.medal[medal] || 0
   if (profile.passes.vip) cash *= 2
   profile.cash += cash
   profile.kills += kills
@@ -188,16 +225,23 @@ export function applyRoundResult(profile, { kills = 0, placement = 99, win = fal
   if (win) profile.wins += 1
   profile.stats.bestKills = Math.max(profile.stats.bestKills, kills)
   profile.stats.cashEarned += cash
+  profile.stats.lucky += Math.max(0, Math.floor(lucky))
+  profile.stats.mobs += Math.max(0, Math.floor(mobs))
+  if (medal === 'gold') profile.stats.golds += 1
 
-  let xp = XP.play + kills * XP.kill + Math.min(lucky, XP.maxLucky) * XP.lucky + (XP.placement[placement - 1] || 0)
+  let xp = XP.play + kills * XP.kill + Math.min(lucky, XP.maxLucky) * XP.lucky + (XP.placement[placement - 1] || 0) + (XP.medal[medal] || 0)
   if (win) xp += XP.win
+  // Your fastest run ever.
+  const newBest = raceMs > 0 && (!profile.stats.bestRaceMs || raceMs < profile.stats.bestRaceMs)
+  if (newBest) profile.stats.bestRaceMs = raceMs
   // XP Pass (+50%) and an active XP Boost (x2) stack.
   const xpMul = (profile.passes.xp ? 1.5 : 1) * ((profile.boosts?.xpUntil || 0) > now ? 2 : 1)
   xp = Math.round(xp * xpMul)
   const quests = progressQuests(profile, questStats({ kills, placement, win, lucky, placed }), now)
   const questXp = quests.reduce((s, q) => s + q.xp, 0)
   const levelUps = addXp(profile, xp + questXp, rng)
-  return { cash, kills, placement, win, xp, quests, levelUps, level: profile.level }
+  const newTitles = unlockTitles(profile)
+  return { cash, kills, placement, win, xp, quests, levelUps, level: profile.level, medal, raceMs, newBest, newTitles }
 }
 
 /**
@@ -210,7 +254,7 @@ export function openCase(profile, caseId, rng = Math.random, free = false) {
   if (!free && profile.cash < c.price) return { ok: false, error: 'Not enough cash' }
   if (!free) profile.cash -= c.price
   const id = rollCase(caseId, rng)
-  const list = c.kind === 'cape' ? profile.capes : profile.swords
+  const list = profile.swords
   const duplicate = list.includes(id)
   let refund = 0
   if (duplicate) {
@@ -224,12 +268,18 @@ export function openCase(profile, caseId, rng = Math.random, free = false) {
 }
 
 export function equip(profile, kind, id) {
-  if (kind === 'cape' && profile.capes.includes(id)) {
-    profile.cape = id
-    return true
-  }
   if (kind === 'sword' && profile.swords.includes(id)) {
     profile.sword = id
+    return true
+  }
+  // A title you've earned, or none (null).
+  if (kind === 'title' && (id === null || profile.titles.includes(id))) {
+    profile.title = id
+    return true
+  }
+  // A trail your level has unlocked, or none (null).
+  if (kind === 'trail' && (id === null || trailUnlocked(profile, id))) {
+    profile.trail = id
     return true
   }
   return false
@@ -263,7 +313,6 @@ export function applyGemGrant(profile, sku, now = Date.now(), rng = Math.random)
   const g = product.grant
   if (g.cash) profile.cash += g.cash
   if (g.pass) profile.passes[g.pass] = true
-  if (g.cape && !profile.capes.includes(g.cape)) profile.capes.push(g.cape)
   if (g.sword && !profile.swords.includes(g.sword)) profile.swords.push(g.sword)
   if (g.xpBoostMs) profile.boosts = { ...profile.boosts, xpUntil: Math.max(now, profile.boosts?.xpUntil || 0) + g.xpBoostMs }
   if (g.questRefresh) refreshQuests(profile, now, true)

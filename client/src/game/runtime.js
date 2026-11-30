@@ -68,6 +68,12 @@ export const runtime = {
     /** Last hard landing (ms) and how hard (0..1): the camera dips. */
     landAt: 0,
     landAmp: 0,
+    /** Landing a hit: a quick zoom punch (1 at the hit, fading fast). */
+    punch: 0,
+    /** The field of view eased towards its target (the punch rides on top). */
+    fovSmooth: 0,
+    /** Third-person distance factor (eases up to the giant's size and back). */
+    big: 1,
   },
 
   /** What the crosshair is on: `{ kind: 'block' | 'ent' | null, ... }`, set each frame. */
@@ -78,19 +84,38 @@ export const runtime = {
   dig: { key: -1, x: 0, y: 0, z: 0, progress: 0 },
   /** Our own swing (ms timestamp), for the first-person arm and the attack cooldown. */
   swingAt: 0,
+  /** When you were last hit (performance.now), for your avatar's flinch. */
+  hurtAt: 0,
+  /** Giant mode (a lucky surprise) until then (performance.now). */
+  giantUntil: 0,
+  /** The 3D camera (Player.jsx), for putting things on screen where they are in the world. */
+  cam3: null,
   attackAt: 0,
   /** Holding right click with a bow: when the pull started (0 = not pulling). */
   bowPullAt: 0,
+  /** One frame in this many is drawn (more than 1 while the loading screen covers the game). */
+  drawEvery: 1,
   /** Eating/drinking animation until this time. */
   useAnimUntil: 0,
+  /** When your own run started, if you joined the race late (performance.now; 0 = with everyone). */
+  runStartAt: 0,
 
   /** Other players and bots: eid -> remote (see net/remotes.js). */
   remotes: new Map(),
-  /** Who we watch while spectating. */
-  spectate: { eid: 0 },
+  /** Mobs in the round (net/remotes.js applyMobs): id -> { x, y, z, yaw, anim, hp, ... }. */
+  mobs: new Map(),
+  /** Lucky stars in the lobby: id -> { x, y, z (feet level), at (performance.now it came) }. */
+  stars: new Map(),
+  /**
+   * Spectating: who we follow, or the free camera (`free`, player/freecam.js): its
+   * position and speed.
+   */
+  spectate: { eid: 0, free: false, init: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 },
+  /** Where the camera is, each frame (spectating, the view isn't where your body is). */
+  view: { x: 0, y: 0, z: 0 },
 
-  /** The lava: `fightStart` (performance.now() of the fight's start) drives its height. */
-  lava: { y: 6, fightStart: 0, mode: 'classic', active: false },
+  /** The sea under the course (the island game's lava, same name): its height. */
+  lava: { y: 8, fightStart: 0, mode: 'classic', active: false },
 
   /** Mirror of our own hotbar and health for frame loops (the store has the same). */
   me: { inv: [], sel: 0, hp: 20, maxHp: 20, alive: false, effects: {}, effectsAt: 0 },

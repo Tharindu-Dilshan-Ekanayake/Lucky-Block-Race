@@ -1,8 +1,10 @@
 import { HOTBAR } from '@shared/balance'
 
 import { sfx } from '../audio/sfx'
+import { toggleFullscreen } from '../bloxity/fullscreen'
 import { actions } from '../net/actions'
 import { getGame } from '../store/game'
+import { toggleFreeCam } from './player/freecam'
 import { runtime } from './runtime'
 
 /**
@@ -10,9 +12,10 @@ import { runtime } from './runtime'
  * controller (Player.jsx) turns it into movement and actions each frame. Touch input
  * lives in ui/TouchControls.jsx and writes to the same place.
  *
- * Desktop controls: WASD move, Space jump, Shift sneak (never fall off an edge), Ctrl or
- * double-tap W sprint, left mouse attack / break (hold), right mouse place / use (hold to
- * draw a bow), 1-9 or the wheel pick a slot, E use a station, V switch camera.
+ * Desktop controls: WASD move, Space jump, Shift (or Ctrl, or W tapped twice) sprint, C
+ * crouch (sneak: never fall off an edge), left mouse attack / break (hold), right mouse place / use (hold to
+ * draw a bow), 1-9 or the wheel pick a slot, E the bag in a round (a station in the
+ * lobby), V switch camera (watching a round: the free camera), F fullscreen.
  */
 
 const KEYS = {
@@ -25,9 +28,10 @@ const KEYS = {
   KeyD: 'right',
   ArrowRight: 'right',
   Space: 'jump',
-  ShiftLeft: 'sneak',
-  ShiftRight: 'sneak',
+  ShiftLeft: 'sprint',
+  ShiftRight: 'sprint',
   ControlLeft: 'sprint',
+  KeyC: 'sneak',
 }
 
 let lastForwardTap = 0
@@ -42,7 +46,7 @@ export function selectSlot(slot) {
   game.setMe({ ...game.me, sel: s })
   runtime.bowPullAt = 0
   actions.select(s)
-  sfx.select()
+  sfx.select(runtime.me.inv?.[s]?.id)
 }
 
 /** Whether the game should be taking mouse/keyboard input right now. */
@@ -82,10 +86,20 @@ export function installInput() {
       game.setQuickChat(!game.quickChat)
       return
     }
+    if (e.code === 'KeyF' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      toggleFullscreen()
+      return
+    }
     if (game.quickChat && e.code.startsWith('Digit')) {
       const n = Number(e.code.slice(5))
       actions.quickChat(n === 0 ? 9 : n - 1)
       game.setQuickChat(false)
+      return
+    }
+    // E in a round: the bag (E again, or Esc, closes it).
+    if (e.code === 'KeyE' && !e.repeat && runtime.zone === 'match' && (!game.panel || game.panel === 'bag')) {
+      exitPointerLock()
+      game.togglePanel('bag')
       return
     }
     if (!playing()) return
@@ -103,7 +117,9 @@ export function installInput() {
       const n = Number(e.code.slice(5))
       if (n >= 1 && n <= HOTBAR) selectSlot(n - 1)
     }
-    if (e.code === 'KeyV' || e.code === 'F5') {
+    if (e.code === 'KeyV' && !e.repeat && runtime.zone === 'spec') {
+      toggleFreeCam()
+    } else if (e.code === 'KeyV' || e.code === 'F5') {
       runtime.camera.mode = runtime.camera.mode === 'first' ? 'third' : 'first'
       e.preventDefault()
     }
@@ -180,5 +196,5 @@ export function installInput() {
   }
 }
 
-/** Sprinting from the keyboard: Ctrl, or W tapped twice. */
+/** Sprinting from the keyboard: Shift or Ctrl, or W tapped twice. */
 export const wantsSprint = () => runtime.input.sprint || doubleTapSprint

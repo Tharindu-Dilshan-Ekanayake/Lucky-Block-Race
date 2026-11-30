@@ -1,20 +1,23 @@
 import { useEffect } from 'react'
 
 import { useFrame, useThree } from '@react-three/fiber'
-import { ATTACK_COOLDOWN_MS, breakSeconds, EFFECTS, ITEMS, lavaHeight } from '@shared/balance'
+import { ATTACK_COOLDOWN_MS, breakSeconds, EFFECTS, ITEMS, lavaHeight, LOBBY_SWORD, REACH } from '@shared/balance'
+import { laneAt } from '@shared/maps'
 import { PLAYER, stepBody } from '@shared/physics'
-import { B, BLOCKS, blockKey } from '@shared/voxel'
+import { B, BLOCKS, blockKey, isLucky, raycastVoxels, stopsAim } from '@shared/voxel'
 
 import { materialOf, sfx } from '../audio/sfx'
 import { send } from '../net/actions'
 import { interpolateRemotes } from '../net/remotes'
 import { getGame } from '../store/game'
 import { blockOfItem } from './art/items'
+import { recordGhost } from './ghost'
 import { installInput, wantsSprint } from './input'
 import { pushFx, runtime } from './runtime'
 import { lobbyLayout, setBlock, worldState } from './world'
 import { BOW_FULL_MS, placeCamera } from './player/camera'
 import { aim, findPlacement, heldId } from './player/aim'
+import { assistLook } from './player/aimAssist'
 
 /**
  * You: movement against the voxel world (the same physics as the bots on the server),
@@ -50,6 +53,7 @@ export default function Player() {
   }, [])
   useEffect(() => {
     camera.rotation.order = 'YXZ'
+    runtime.cam3 = camera
   }, [camera])
 
   // Local edge-detection state for the mouse buttons.
@@ -65,7 +69,8 @@ export default function Player() {
     interpolateRemotes(dt)
     if (!world) return
 
-    // Look.
+    // Look (how far you turned yourself also tells aim help to ease off).
+    const looked = Math.abs(input.lookX) + Math.abs(input.lookY)
     p.yaw -= input.lookX
     p.pitch = Math.max(-1.55, Math.min(1.55, p.pitch - input.lookY))
     input.lookX = 0
@@ -92,7 +97,7 @@ export default function Player() {
       }
       const sneak = !frozen && (input.sneak || input.sneakToggle)
       // Holding blocks in a round: you never walk off an edge by accident (jumping
-      // still can) - so bridging doesn't need Shift.
+      // still can) - so bridging doesn't need C.
       const heldKind = ITEMS[heldId()]?.kind
       const guard = runtime.zone === 'match' && (heldKind === 'block' || heldKind === 'tnt') && !input.jump
       const sprint = !frozen && !sneak && fwd > 0.5 && (wantsSprint() || Math.hypot(input.joyX, input.joyY) > 0.95)
@@ -140,6 +145,8 @@ export default function Player() {
 
     // What the crosshair is on, and acting on it.
     const eyeY = b.y + PLAYER.eye - (p.sneaking ? 0.18 : 0)
+    // Touch players: while HIT is held the view leans towards an enemy near the crosshair.
+    if (!spectating && !frozen) assistLook(world, dt, b.x, eyeY, b.z, looked)
     const cp = Math.cos(p.pitch)
     const dx = -Math.sin(p.yaw) * cp
     const dy = Math.sin(p.pitch)
@@ -153,17 +160,42 @@ export default function Player() {
     } else {
       runtime.dig.progress = 0
       runtime.place.ok = false
-      // In the lobby your sword is just for show: a click swings it (others see it).
+      // In the lobby your sword is for show - and for popping the lobby's lucky blocks
+      // while you wait (nothing else breaks there): a click swings it (others see it).
       const st = state
+      let pop = null
+      if (runtime.zone === 'lobby') {
+        const hit = raycastVoxels(world, b.x, eyeY, b.z, dx, dy, dz, REACH, stopsAim)
+        if (hit && isLucky(hit.id)) {
+          pop = hit
+          target.kind = 'block'
+          target.x = hit.x
+          target.y = hit.y
+          target.z = hit.z
+          target.id = hit.id
+          target.dist = hit.dist
+        }
+      }
       if (runtime.zone === 'lobby' && !frozen && input.attack && !st.attackWas && now - runtime.swingAt > 280) {
         runtime.swingAt = now
-        sfx.swing()
+        sfx.swing(LOBBY_SWORD)
         send('swing')
+        if (pop) send('break', { x: pop.x, y: pop.y, z: pop.z })
       }
       st.attackWas = input.attack
     }
 
+    // Racing: your run is recorded for your ghost (see ghost.js).
+    const phase = game.phase
+    if (runtime.zone === 'match' && runtime.me.alive && phase.phase === 'fight' && phase.stage === 'race' && !game.me.finished) {
+      const lane = laneAt(b.x, b.z)
+      if (lane >= 0) recordGhost(now, runtime.runStartAt || phase.stageStartAt, lane, b.x, b.y, b.z, p.yaw)
+    }
+
     placeCamera(camera, game, b, eyeY, dt, now)
+    runtime.view.x = camera.position.x
+    runtime.view.y = camera.position.y
+    runtime.view.z = camera.position.z
   }, -1)
 
   return null
@@ -191,13 +223,13 @@ function act(st, world, now, dt, b, eyeY, dx, dy, dz) {
 
   // --- Left button: hit, or break.
   if (input.attack && fight) {
-    if (target.kind === 'ent') {
+    if (target.kind === 'ent' || target.kind === 'mob') {
       dig.progress = 0
       if (now - runtime.attackAt >= ATTACK_COOLDOWN_MS) {
         runtime.attackAt = now
         runtime.swingAt = now
-        sfx.swing()
-        send('attack', { eid: target.eid })
+        sfx.swing(held)
+        send('attack', target.kind === 'mob' ? { mob: target.mobId } : { eid: target.eid })
       }
     } else if (target.kind === 'block' && now > st.digCooldownUntil) {
       const def = BLOCKS[target.id]
@@ -235,11 +267,11 @@ function act(st, world, now, dt, b, eyeY, dx, dy, dz) {
       }
     } else if (attackEdge) {
       runtime.swingAt = now
-      sfx.swing()
+      sfx.swing(held)
     }
     if (now - st.swingSentAt > SWING_SEND_MS && now - runtime.swingAt < 50) {
       st.swingSentAt = now
-      if (target.kind !== 'ent') send('swing')
+      if (target.kind !== 'ent' && target.kind !== 'mob') send('swing')
     }
   } else {
     dig.progress = 0
@@ -261,6 +293,12 @@ function act(st, world, now, dt, b, eyeY, dx, dy, dz) {
     }
   } else if (item.kind === 'food' || item.kind === 'potion' || item.kind === 'heart') {
     if (useEdge) send('use', {})
+  } else if (item.kind === 'build') {
+    // One tap: the host builds it (the blocks arrive as edits).
+    if (useEdge) {
+      runtime.swingAt = now
+      send('use', {})
+    }
   } else if (item.kind === 'throw') {
     if (input.use && now - st.throwAt > THROW_REPEAT_MS) {
       st.throwAt = now
@@ -268,7 +306,10 @@ function act(st, world, now, dt, b, eyeY, dx, dy, dz) {
       send('use', { dir: [dx, dy, dz] })
     }
   } else if (item.kind === 'bow') {
-    if (useEdge) runtime.bowPullAt = now
+    if (useEdge) {
+      runtime.bowPullAt = now
+      sfx.bowDraw()
+    }
     if (useRelease && runtime.bowPullAt) {
       const charge = Math.min(1, (now - runtime.bowPullAt) / BOW_FULL_MS)
       runtime.bowPullAt = 0

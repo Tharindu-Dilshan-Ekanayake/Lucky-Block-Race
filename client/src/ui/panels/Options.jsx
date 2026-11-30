@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { isMuted, setMuted } from '../../audio/sfx'
+import { canFullscreen, toggleFullscreen, useFullscreen } from '../../bloxity/fullscreen'
 import { runtime } from '../../game/runtime'
 import { useGame } from '../../store/game'
 import { QUALITY_LEVELS, useQuality } from '../../store/quality'
@@ -24,6 +25,9 @@ export function SettingsPanel() {
   const manual = useQuality((s) => s.manual)
   const setLevel = useQuality((s) => s.setLevel)
   const [muted, setMutedState] = useState(isMuted())
+  const fullscreen = useFullscreen()
+  const isMobile = useQuality((s) => s.isMobile)
+  const touchUI = useGame((s) => s.touchUI)
   const row = (label, control) => (
     <div className="flex items-center justify-between" style={{ gap: u(12), padding: `${u(6)} 0` }}>
       <span className="txt-o" style={{ fontSize: u(20) }}>
@@ -101,9 +105,39 @@ export function SettingsPanel() {
           {muted ? t('MUTED') : 'ON'}
         </Button>,
       )}
-      <div className="txt-o" style={{ fontSize: u(14), color: '#bdb3e0', marginTop: u(8) }}>
-        Keys: WASD move · Space jump · Shift sneak · Ctrl / double-tap W sprint · 1-9 or wheel pick a slot · V camera · E open a case
-      </div>
+      {canFullscreen() &&
+        row(
+          t('Fullscreen'),
+          <Button color={fullscreen ? '#4a8f2c' : '#4b5563'} style={{ padding: `${u(4)} ${u(14)}`, fontSize: u(16) }} onClick={toggleFullscreen}>
+            {fullscreen ? 'ON' : 'OFF'}
+          </Button>,
+        )}
+      {(isMobile || touchUI) &&
+        row(
+          t('Aim help (touch)'),
+          <Button color={settings.aimHelp !== false ? '#4a8f2c' : '#4b5563'} style={{ padding: `${u(4)} ${u(14)}`, fontSize: u(16) }} onClick={() => setSetting('aimHelp', settings.aimHelp === false)}>
+            {settings.aimHelp !== false ? 'ON' : 'OFF'}
+          </Button>,
+        )}
+      {(isMobile || touchUI) &&
+        row(
+          t('Battery saver (30 FPS)'),
+          <Button color={settings.batterySaver ? '#4a8f2c' : '#4b5563'} style={{ padding: `${u(4)} ${u(14)}`, fontSize: u(16) }} onClick={() => setSetting('batterySaver', !settings.batterySaver)}>
+            {settings.batterySaver ? 'ON' : 'OFF'}
+          </Button>,
+        )}
+      {row(
+        t('Show FPS'),
+        <Button color={settings.showFps ? '#4a8f2c' : '#4b5563'} style={{ padding: `${u(4)} ${u(14)}`, fontSize: u(16) }} onClick={() => setSetting('showFps', !settings.showFps)}>
+          {settings.showFps ? 'ON' : 'OFF'}
+        </Button>,
+      )}
+      {/* Keyboard keys: not on a touch screen. */}
+      {!touchUI && (
+        <div className="txt-o" style={{ fontSize: u(14), color: '#bdb3e0', marginTop: u(8) }}>
+          Keys: WASD move · Space jump · Shift / double-tap W sprint · C crouch · 1-9 or wheel pick a slot · V camera (watching: free camera) · E bag (in a round) / open a case · F fullscreen
+        </div>
+      )}
     </div>
   )
 }

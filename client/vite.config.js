@@ -46,9 +46,30 @@ function bloxityDevEnv() {
   }
 }
 
+/**
+ * Builds only: React Three Fiber's <Canvas> registers everything its `three` import holds
+ * as JSX elements (`extend(THREE)`), which keeps the whole of three.js in the bundle. That
+ * one import gets just the classes the game uses as elements instead
+ * (src/game/threeCatalogue.js), so the unused rest of three.js is left out - about 160 KB
+ * (44 KB gzipped) less JavaScript for a phone to download and run. (The dev server
+ * pre-bundles R3F as it is; test/threeCatalogue.test.js keeps the list complete.)
+ */
+function threeCatalogue() {
+  const catalogue = fileURLToPath(new URL('./src/game/threeCatalogue.js', import.meta.url))
+  return {
+    name: 'three-catalogue',
+    apply: 'build',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (source === 'three' && importer && /@react-three[\\/]fiber[\\/]dist[\\/]react-three-fiber\.esm\.js$/.test(importer)) return catalogue
+      return null
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [bloxityDevEnv(), react(), tailwindcss()],
+  plugins: [bloxityDevEnv(), threeCatalogue(), react(), tailwindcss()],
   resolve: {
     alias: {
       // Game rules and world layout, shared with the server.
@@ -68,7 +89,7 @@ export default defineConfig({
         },
       },
     },
-    // three + React + R3F is one ~1 MB (~300 KB gzip) chunk on purpose.
+    // three + React + R3F is one ~0.9 MB (~250 KB gzip) chunk on purpose.
     chunkSizeWarningLimit: 1200,
   },
   server: {

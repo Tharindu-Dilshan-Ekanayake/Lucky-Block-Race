@@ -3,6 +3,7 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import GameController from './GameController'
 import GameScene from './game/GameScene'
 import { useGame } from './store/game'
+import { useQuality } from './store/quality'
 import ClickToPlay from './ui/ClickToPlay'
 import HUD from './ui/HUD'
 import LoadingScreen from './ui/LoadingScreen'
@@ -16,6 +17,7 @@ const loadPanels = () => import('./ui/Panels')
 const Panels = lazy(loadPanels)
 
 function App() {
+  const vignette = useQuality((s) => s.settings.vignette)
   const [ready, setReady] = useState(false)
   const handleReady = useCallback(() => {
     setReady(true)
@@ -35,7 +37,8 @@ function App() {
       <GameScene onReady={handleReady} />
       <div id="nameplates" />
       <div id="hurt-vignette" />
-      <div className="screen-vignette" />
+      {/* Not on LOW: a full-screen layer blended over the game every frame. */}
+      {vignette && <div className="screen-vignette" />}
       {ready && (
         <>
           <HUD />

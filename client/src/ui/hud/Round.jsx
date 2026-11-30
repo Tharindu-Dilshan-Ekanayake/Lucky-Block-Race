@@ -1,30 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { EFFECTS, ITEMS, lavaHeight, LAVA, ROUND, TEAMS } from '@shared/balance'
+import { armorPoints, EFFECTS, fullSet, ITEMS, RARITIES, RARITY_ORDER, TEAMS } from '@shared/balance'
 
-import { selectSlot } from '../../game/input'
+import { exitPointerLock, selectSlot } from '../../game/input'
 import { itemIcon } from '../../game/art/items'
+import { setFreeCam, toggleFreeCam } from '../../game/player/freecam'
 import { runtime } from '../../game/runtime'
 import { actions } from '../../net/actions'
 import { useGame } from '../../store/game'
-import { u, useNow } from '../format'
+import { armorUrl, u, useNow } from '../format'
+import GameIcon from '../GameIcon'
 import { Button, Fancy, Hearts } from '../kit'
 import { t } from '../i18n'
 
 /** The HUD in a round (and while spectating): countdown, objective, crosshair, hearts and hotbar, loot, team. */
 
-/** 3, 2, 1 in the middle of the screen as the cages open, then GO! */
+/** 3, 2, 1 in the middle of the screen as the cages open (at the start, and in the arena), then GO! / FIGHT! */
 export function BigCount() {
   const phase = useGame((s) => s.phase)
   const now = useNow(100)
   let text = null
-  if (phase.phase === 'cages') {
-    const n = Math.ceil((phase.endsAt - now) / 1000)
-    if (n >= 1 && n <= 3) text = String(n)
-  } else if (phase.phase === 'fight' && ROUND.fightMs - (phase.endsAt - now) < 1000) text = 'GO!'
-  const shown = text === 'GO!' ? t('GO!') : text
+  const count = Math.ceil((phase.endsAt - now) / 1000)
+  if (phase.phase === 'cages' || (phase.phase === 'fight' && phase.stage === 'arena')) {
+    if (count >= 1 && count <= 3) text = String(count)
+  } else if (phase.phase === 'fight' && now - (phase.stageStartAt || 0) < 1000) {
+    if (phase.stage === 'race') text = 'GO!'
+    else if (phase.stage === 'battle') text = 'FIGHT!'
+  }
   if (!text) return null
-  const go = text === 'GO!'
+  const go = text === 'GO!' || text === 'FIGHT!'
+  const shown = go ? t(text) : text
   return (
     <div key={text} className={`big-count absolute left-1/2 top-1/2 ${go ? 'big-go' : ''}`}>
       <Fancy size={go ? 120 : 140} from={go ? '#d8ffb0' : '#ffffff'} to={go ? '#3fdc4a' : '#ffc21a'}>
@@ -63,35 +68,25 @@ export function Objective() {
   const tutorialSeen = useGame((s) => s.profile.tutorial)
   const step = useGame((s) => s.tutorial)
   const phase = useGame((s) => s.phase)
-  const now = useNow(500)
   const touch = runtime.input.touch
   let text = null
   let sub = null
-  let hot = false
   if (!tutorialSeen && step < 5 && phase.phase === 'fight') {
     const steps = [
       ['1/5 BREAK A LUCKY BLOCK', touch ? 'Hold the pickaxe button while aiming at it' : 'Hold left click on it'],
       ['2/5 HOLD YOUR BLOCKS', touch ? 'Tap the block slot in your hotbar' : 'Press the number of your block slot'],
-      ['3/5 BUILD TO THE MIDDLE ISLAND', touch ? 'Look past the edge - the white box shows where - tap PLACE' : 'Look past the edge - the white box shows where - right click'],
+      ['3/5 FINISH THE RACE', 'Run down your lane and through the portal at the end'],
       ['4/5 HIT SOMEONE', touch ? 'Pick your best sword, aim at a player and tap HIT' : 'Pick your best sword, aim at a player and left click'],
-      ['5/5 THE LAVA WILL RISE', touch ? 'Stay high: look down, JUMP and PLACE to build a pillar' : 'Stay high: look down, jump and right click to build a pillar'],
+      ['5/5 MIND THE EDGE', 'A knock into the sea and you are out'],
     ]
     ;[text, sub] = steps[step].map((x) => t(x))
-  } else if (phase.phase === 'fight') {
-    const elapsed = ROUND.fightMs - Math.max(0, phase.endsAt - now)
-    if (lavaHeight(elapsed, phase.mode) > LAVA.startY + 0.05) {
-      text = lavaHeight(elapsed, phase.mode) > LAVA.surgeY ? t('THE LAVA IS SURGING!') : t('THE LAVA IS RISING!')
-      hot = true
-    }
   }
   if (!text) return null
   return (
     <div className="objective absolute left-1/2 flex -translate-x-1/2 flex-col items-center text-center" style={{ top: u(118) }}>
-      <div className={hot ? 'bob' : ''}>
-        <Fancy size={hot ? 26 : 32} from={hot ? '#ffe27a' : '#ffffff'} to={hot ? '#ff4a1c' : '#9fe6ff'}>
-          {text}
-        </Fancy>
-      </div>
+      <Fancy size={32} from="#ffffff" to="#9fe6ff">
+        {text}
+      </Fancy>
       {sub && (
         <div className="txt-o" style={{ fontSize: u(18), color: '#e6dcff' }}>
           {sub}
@@ -150,6 +145,7 @@ export function BottomBar() {
   const [label, setLabel] = useState(null)
   const labelId = useRef(0)
   const selId = me.inv[me.sel]?.id
+  const bagCount = me.bag ? me.bag.reduce((n, b) => n + (b ? 1 : 0), 0) : 0
   useEffect(() => {
     if (!selId) return undefined
     labelId.current += 1
@@ -165,14 +161,17 @@ export function BottomBar() {
           {label.text}
         </div>
       )}
-      <EffectChips effects={me.effects} />
+      <EffectChips effects={me.effects} armor={me.armor} />
+      <ArmorBar armor={me.armor} />
       <div className="hearts-row flex w-full items-end justify-between" style={{ gap: u(16) }}>
         <Hearts hp={me.hp} maxHp={me.maxHp} />
-        {me.kills > 0 && (
-          <div className="txt-o" style={{ fontSize: u(18), color: '#ff8a8a' }}>
-            ⚔ {me.kills}
-          </div>
-        )}
+        <div className="flex items-end" style={{ gap: u(12) }}>
+          {me.kills > 0 && (
+            <div className="txt-o" style={{ fontSize: u(18), color: '#ff8a8a' }}>
+              ⚔ {me.kills}
+            </div>
+          )}
+        </div>
       </div>
       <div className="hotbar pointer-events-auto flex" style={{ gap: u(3) }}>
         {Array.from({ length: 9 }, (_, i) => {
@@ -200,20 +199,68 @@ export function BottomBar() {
             </button>
           )
         })}
+        {/* The bag: a backpack (the lobby's BAG button's), its key E on a little key cap. */}
+        <button
+          type="button"
+          className="slot bag-btn relative flex items-center justify-center"
+          style={{ width: 'var(--slot)', height: 'var(--slot)', marginLeft: u(6) }}
+          title={t('Bag (E)')}
+          onPointerDown={(e) => {
+            e.stopPropagation()
+            exitPointerLock()
+            useGame.getState().togglePanel('bag')
+          }}
+        >
+          <span className="bag-icon flex">
+            <GameIcon name="backpack" size={30} color="#e0954f" />
+          </span>
+          <span className="key-cap txt-o absolute" style={{ left: u(2), top: u(2) }}>
+            E
+          </span>
+          {bagCount > 0 && (
+            <span className="txt-o absolute" style={{ right: u(3), bottom: u(-2), fontSize: u(14), color: '#ffd23b' }}>
+              {bagCount}
+            </span>
+          )}
+        </button>
       </div>
     </div>
   )
 }
 
-const EFFECT_LABELS = { speed: ['SPEED', '#5fd3ff'], jump: ['JUMP', '#7cff6b'], strength: ['STRENGTH', '#ff5050'], regen: ['REGEN', '#ff7bd5'], burn: ['BURNING', '#ff9a3c'] }
+const EFFECT_LABELS = { speed: ['SPEED', '#5fd3ff'], jump: ['JUMP', '#7cff6b'], strength: ['STRENGTH', '#ff5050'], regen: ['REGEN', '#ff7bd5'], burn: ['BURNING', '#ff9a3c'], giant: ['GIANT', '#ffb030'] }
 
-function EffectChips({ effects }) {
+/** Armor points as ten little chestplates over the hearts (only when you wear any). */
+function ArmorBar({ armor }) {
+  const points = armorPoints(armor)
+  if (!points) return null
+  const icons = []
+  for (let i = 0; i < 10; i += 1) {
+    const v = points - i * 2
+    icons.push(v >= 2 ? 'full' : v === 1 ? 'half' : 'empty')
+  }
+  return (
+    <div className="armor-bar flex self-start" style={{ gap: u(1), paddingLeft: u(10) }} title={t('Armor: {n} points', { n: points })}>
+      {icons.map((kind, i) => (
+        <img key={i} src={armorUrl(kind)} alt="" className="pixelated" style={{ width: u(20), height: u(18) }} draggable={false} />
+      ))}
+    </div>
+  )
+}
+
+function EffectChips({ effects, armor }) {
   const now = useNow(500)
   const at = runtime.me.effectsAt
   const list = Object.entries(effects || {}).filter(([k, ms]) => EFFECT_LABELS[k] && ms - (now - at) > 0 && EFFECTS[k])
-  if (!list.length) return null
+  const lucky = fullSet(armor) === 'lucky'
+  if (!list.length && !lucky) return null
   return (
     <div className="flex" style={{ gap: u(6) }}>
+      {lucky && (
+        <span className="mc-panel txt-o" style={{ padding: `${u(2)} ${u(8)}`, fontSize: u(14), color: '#ffd23b' }}>
+          {t('LUCKY SET · REGEN')}
+        </span>
+      )}
       {list.map(([k, ms]) => (
         <span key={k} className="mc-panel txt-o" style={{ padding: `${u(2)} ${u(8)}`, fontSize: u(14), color: EFFECT_LABELS[k][1] }}>
           {EFFECT_LABELS[k][0]} {Math.ceil((ms - (now - at)) / 1000)}s
@@ -227,10 +274,18 @@ export function LootPopup() {
   const loot = useGame((s) => s.loot)
   const sword = useGame((s) => s.profile.sword)
   if (!loot) return null
-  const color = loot.bad ? '#ff5a3c' : loot.rare ? '#d08cff' : '#ffd23b'
+  // Coloured by the rarest thing in it (a surprise is sky blue, bad luck red).
+  const rarity = loot.rarity || 'common'
+  const special = !loot.bad && !loot.fun && RARITY_ORDER.indexOf(rarity) >= 2
+  const color = loot.bad ? '#ff5a3c' : loot.fun ? '#5fd3ff' : special ? RARITIES[rarity].color : loot.rare ? '#d08cff' : '#ffd23b'
   return (
     <div key={loot.id} className="fade-up absolute left-1/2 flex -translate-x-1/2 flex-col items-center" style={{ bottom: u(190), gap: u(6) }}>
-      <Fancy size={38} from={loot.bad ? '#ffb0a0' : loot.rare ? '#f3d4ff' : '#fff7b0'} to={color}>
+      {special && (
+        <span className="txt-o" style={{ fontSize: u(18), fontWeight: 700, color, letterSpacing: '0.08em' }}>
+          {t(RARITIES[rarity].name.toUpperCase())}!
+        </span>
+      )}
+      <Fancy size={38} from={loot.bad ? '#ffb0a0' : loot.fun ? '#e6f9ff' : '#fff7b0'} to={color}>
         {loot.text}
       </Fancy>
       <div className="flex" style={{ gap: u(8) }}>
@@ -250,7 +305,11 @@ export function LootPopup() {
 export function SpectateBar() {
   const name = useGame((s) => s.spectating)
   const canJoin = useGame((s) => s.phase.canJoin)
+  const free = useGame((s) => s.spectateFree)
+  const touchUI = useGame((s) => s.touchUI)
   const cycle = (dir) => {
+    // Picking someone to watch goes back to following.
+    setFreeCam(false)
     const ids = [...runtime.remotes.keys()]
     if (!ids.length) return
     const i = ids.indexOf(runtime.spectate.eid)
@@ -265,10 +324,10 @@ export function SpectateBar() {
         </Button>
         <div className="flex flex-col items-center" style={{ minWidth: u(200) }}>
           <span className="txt-o" style={{ fontSize: u(13), color: '#bdb3e0' }}>
-            SPECTATING
+            {free ? t('FREE CAMERA') : 'SPECTATING'}
           </span>
-          <span className="txt-o" style={{ fontSize: u(22), fontWeight: 700 }}>
-            {name || '—'}
+          <span className="txt-o" style={{ fontSize: free ? u(14) : u(22), fontWeight: 700 }}>
+            {free ? (touchUI ? t('Stick to fly · UP / DOWN') : t('WASD fly · Space up · C down · Shift fast')) : name || '—'}
           </span>
         </div>
         <Button color="#4b5563" style={{ width: u(46), height: u(40), fontSize: u(22) }} onClick={() => cycle(1)}>
@@ -276,6 +335,10 @@ export function SpectateBar() {
         </Button>
       </div>
       <div className="flex" style={{ gap: u(10) }}>
+        <Button color={free ? '#e0a82e' : '#3a6fd8'} style={{ padding: `${u(6)} ${u(20)}`, fontSize: u(18) }} onClick={() => toggleFreeCam()}>
+          {free ? t('FOLLOW') : t('FREE CAM')}
+          {!touchUI && <span style={{ opacity: 0.7, fontSize: u(13) }}> (V)</span>}
+        </Button>
         {canJoin && (
           <Button color="#3fae4a" style={{ padding: `${u(6)} ${u(20)}`, fontSize: u(18) }} onClick={() => actions.joinRound()}>
             JOIN ROUND

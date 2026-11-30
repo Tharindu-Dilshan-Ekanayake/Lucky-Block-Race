@@ -7,6 +7,7 @@ import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.j
 import { assetUrls, baseBodyUrl, isRealId, PART_SLOTS, skinCompositeUrl, skinIdOrDefault, WORN_SLOTS } from '../../bloxity/avatarAssets'
 import { loadCharacterGLB, loadOBJ, loadPartGLB, loadTexture } from '../../bloxity/avatarLoader'
 import { getSDK, safeCall } from '../../bloxity/sdk'
+import { equippedKey, selfDressed } from './state'
 import {
   animateRig,
   applyPart,
@@ -17,7 +18,6 @@ import {
   collectRig,
   disposeMergedBody,
   mergeBody,
-  placeAtBone,
   placeFollowers,
   placeHand,
   restInverses,
@@ -36,11 +36,15 @@ import {
  * when the SDK can describe it.
  *
  * The body is posed every frame from `motionRef.current` (avatarPose.js), `handRef`
- * is moved onto the right palm (for the held item) and `backRef` onto the neck (for
- * the cape). The rig faces +Z; the parent turns it to face the game's way.
+ * is moved onto the right palm (for the held item). Armor isn't shown on the body (only
+ * its protection counts, on the HUD). The rig faces +Z; the parent turns it to
+ * face the game's way.
  * While `activeRef.current` is false (not on screen) the pose isn't updated at all.
  */
-export default function BloxityAvatar({ equipped, proportions, motionRef, handRef, backRef, activeRef, onReady, local = false, targetHeight = 1.8 }) {
+// The base body every avatar starts from: its download starts as soon as this code loads.
+useLoader.preload(GLTFLoader, baseBodyUrl())
+
+export default function BloxityAvatar({ equipped, proportions, motionRef, handRef, activeRef, onReady, local = false, targetHeight = 1.8 }) {
   const { scene: baseScene } = useLoader(GLTFLoader, baseBodyUrl())
   const [assembled, setAssembled] = useState(false)
   const bodyRef = useRef(null)
@@ -152,10 +156,12 @@ export default function BloxityAvatar({ equipped, proportions, motionRef, handRe
             }
           }
         }
+        if (local) selfDressed.key = equippedKey(equipped)
         setAssembled(true)
       })
       .catch((err) => {
         console.warn('[bloxity] avatar assembly failed; showing base body', err)
+        if (local) selfDressed.key = equippedKey(equipped)
         if (!cancelled) setAssembled(true)
       })
 
@@ -170,7 +176,7 @@ export default function BloxityAvatar({ equipped, proportions, motionRef, handRe
         })
       }
     }
-  }, [rig, equipped, custom, baseRest, activeRef])
+  }, [rig, equipped, custom, baseRest, activeRef, local])
 
   // Frees what this avatar made when it goes (players come and go every round).
   useEffect(() => {
@@ -195,10 +201,12 @@ export default function BloxityAvatar({ equipped, proportions, motionRef, handRe
       // Proportions reset every bone to its rest pose; the pose rotates on top.
       applyProportions(rig, custom ? null : proportionsRef.current)
       if (motionRef?.current) animateRig(rig, motionRef.current, 1 / fit.scale)
+      // Hit: a white flash in the first moment of the flinch (motion.hurt runs 1 -> 0).
+      const body = bodyRef.current
+      const hurt = motionRef?.current?.hurt || 0
+      if (body?.material?.emissive) body.material.emissive.setScalar(hurt > 0.7 ? ((hurt - 0.7) / 0.3) * 0.75 : 0)
       placeFollowers(rig)
       if (handRef?.current) placeHand(rig, handRef.current)
-      // The cape hangs from the base of the head (Neck1 sits at the shoulders).
-      if (backRef?.current) placeAtBone(rig, 'Neck1', backRef.current) || placeAtBone(rig, 'Spine2', backRef.current)
     } catch {
       // A malformed payload must not kill the render loop.
     }

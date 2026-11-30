@@ -84,7 +84,12 @@ function build(world, chunk) {
 const MAX_IN_FLIGHT = 6
 
 export default function Terrain() {
-  const group = useMemo(() => new Group(), [])
+  const group = useMemo(() => {
+    const g = new Group()
+    // Never moves: no matrix work for it (or, through it, its children) every frame.
+    g.matrixAutoUpdate = false
+    return g
+  }, [])
 
   useEffect(() => {
     materials()
@@ -137,7 +142,7 @@ export default function Terrain() {
       version = worldState.version
       if (worker) {
         const data = world.data.slice()
-        worker.postMessage({ world: { version, sx: world.sx, sy: world.sy, sz: world.sz, data } }, [data.buffer])
+        worker.postMessage({ world: { version, sx: world.sx, sy: world.sy, sz: world.sz, data, groundY: world.groundY } }, [data.buffer])
       }
       const nx = Math.ceil(world.sx / CHUNK)
       const nz = Math.ceil(world.sz / CHUNK)
